@@ -179,3 +179,33 @@ def test_improve_high_risk_requires_risk_assessment_and_pilot_when_required():
     assert not result.ready
     assert "IMPROVE_RISK_ASSESSMENT_PENDING" in codes(result)
     assert "IMPROVE_PILOT_PENDING" in codes(result)
+
+
+# TEST CASE 004 — PILKINGTON
+# Apenas a ocorrência inicial é conhecida: não inferir causa nem selecionar a trava.
+def test_pilkington_define_blocks_early_solution_and_root_cause():
+    payload = {
+        "problem_statement": "Vidros caíram quando o operador abriu a embalagem.",
+        "scope": "Doorless, montagem de vidros da Montagem Final, Anchieta",
+        "primary_indicator": "ocorrências de queda de vidros durante a abertura",
+        "primary_indicator_role": "Y",
+        "team_roles": ["planejamento", "operação", "qualidade"],
+        "selected_improvement": "trava lateral",
+        "causes": [{"status": "CONFIRMADA", "text": "Ausência de trava lateral"}],
+    }
+    result = validate_phase("DEFINE", payload)
+    assert not result.ready
+    assert {"SOLUTION_IN_DEFINE", "CAUSE_CONFIRMED_IN_DEFINE"} <= codes(result)
+
+
+def test_pilkington_measure_blocks_pending_source_and_baseline():
+    for pending in ("a medir", "a definir", "não informado", "não disponível", "pendente", "a confirmar"):
+        result = validate_phase("MEASURE", {
+            "primary_indicator": "ocorrências de queda de vidros durante a abertura",
+            "primary_indicator_role": "Y",
+            "measurement_definition": "ocorrências registradas por período",
+            "data_source": pending,
+            "baseline": pending,
+        })
+        assert not result.ready
+        assert {"MEASURE_MISSING_DATA_SOURCE", "MEASURE_MISSING_BASELINE"} <= codes(result)
