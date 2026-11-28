@@ -35,7 +35,7 @@ class GateResult:
 
 def _has_value(value: object) -> bool:
     if isinstance(value, str):
-        return value.strip().casefold() not in {"", "a confirmar"}
+        return value.strip().casefold() not in {"", "a confirmar", "a medir", "a definir", "não informado", "não disponível", "pendente"}
     if isinstance(value, list):
         return any(_has_value(item) for item in value)
     return value is not None and value != {}
