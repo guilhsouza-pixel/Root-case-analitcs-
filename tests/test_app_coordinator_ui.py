@@ -10,8 +10,9 @@ APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 @pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
-    database_path = tmp_path / "coordinator.sqlite"
-    monkeypatch.setattr("core.database.Database", lambda _: Database(database_path))
+    database = Database(tmp_path / "coordinator.sqlite")
+    monkeypatch.setattr("core.database.Database", lambda _: database)
+    return database
 
 
 def _assert_no_exceptions(app):
@@ -75,6 +76,16 @@ def test_coordinator_define_form_can_be_saved():
         for item in app.subheader
     )
 
+    # Alterar um campo obrigatório invalida o parecer anterior até nova avaliação.
+    next(item for item in app.text_input if item.label == "Equipe / papéis principais").set_value("A confirmar")
+    next(button for button in app.button if button.label == "Salvar dados da fase").click().run()
+    _assert_no_exceptions(app)
+    assert not any(item.value.startswith("Gate:") for item in app.subheader)
+
+    next(button for button in app.button if button.label == "Avaliar gate").click().run()
+    _assert_no_exceptions(app)
+    assert any(item.value == "Gate: Bloqueado" for item in app.subheader)
+
 
 def test_megatech_ui_keeps_measure_evidence_hidden_in_define():
     app = AppTest.from_file(APP_PATH, default_timeout=20).run()
@@ -116,6 +127,10 @@ def test_megatech_ui_keeps_measure_evidence_hidden_in_define():
     app.run()
     _assert_no_exceptions(app)
 
+    next(button for button in app.button if button.label == "Avaliar gate").click().run()
+    _assert_no_exceptions(app)
+    assert {item.label: str(item.value) for item in app.metric}["Evidências futuras bloqueadas"] == "0"
+
     # Evidência conhecida hoje, mas que só poderia aparecer a partir de Measure.
     inputs = {item.label: item for item in app.text_input}
     areas = {item.label: item for item in app.text_area}
@@ -133,6 +148,7 @@ def test_megatech_ui_keeps_measure_evidence_hidden_in_define():
     assert {item.label: item.value for item in app.text_input}["ID da evidência"] == ""
     assert {item.label: item.value for item in app.text_input}["Fonte / referência"] == ""
     assert {item.label: item.value for item in app.text_area}["Descrição da evidência"] == ""
+    assert not any(item.value.startswith("Gate:") for item in app.subheader)
 
     [b for b in app.button if b.label == "Avaliar gate"][0].click()
     app.run()
@@ -147,3 +163,28 @@ def test_megatech_ui_keeps_measure_evidence_hidden_in_define():
 
     evidence_table = app.dataframe[0].value
     assert evidence_table["ID"].tolist() == ["D1"]
+
+
+def test_original_dmaic_page_keeps_saved_checklist_items_editable(isolated_database):
+    project = "Projeto legado"
+    isolated_database.execute(
+        "INSERT INTO dmaic(project, phase, item, content, completed) VALUES(?,?,?,?,?)",
+        (project, "DEFINE", "Problema", "Registro original", 1),
+    )
+    app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+    app.sidebar.text_input[0].set_value(project)
+    app.sidebar.radio[0].set_value("DMAIC")
+    app.run()
+    _assert_no_exceptions(app)
+
+    previous_item = next((item for item in app.text_area if item.label == "Problema"), None)
+    assert previous_item is not None
+    assert previous_item.value == "Registro original"
+    assert next(item for item in app.checkbox if item.label == "Concluir: Problema").value
+
+    previous_item.set_value("Registro atualizado")
+    next(button for button in app.button if button.label == "Salvar DEFINE").click().run()
+    _assert_no_exceptions(app)
+    saved = isolated_database.dataframe("dmaic", project).set_index("item")
+    assert saved.loc["Problema", "content"] == "Registro atualizado"
+    assert saved.loc["Problema", "completed"] == 1

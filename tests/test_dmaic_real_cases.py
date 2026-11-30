@@ -1,4 +1,8 @@
+from core.database import Database
+from core.dmaic_coordinator import DMAICCoordinator
+from core.dmaic_state import ProjectState
 from core.dmaic_validator import validate_phase
+from core.evidence_registry import EvidenceItem, EvidenceRegistry
 
 
 def codes(result):
@@ -209,3 +213,69 @@ def test_pilkington_measure_blocks_pending_source_and_baseline():
         })
         assert not result.ready
         assert {"MEASURE_MISSING_DATA_SOURCE", "MEASURE_MISSING_BASELINE"} <= codes(result)
+
+
+def test_pilkington_coordinator_stops_in_measure_after_clarification(tmp_path):
+    state = ProjectState("Pilkington")
+    indicator = "ocorrências de queda de vidros durante a abertura, por período"
+    state.update_payload({
+        "problem_statement": "Queda de vidros no ponto de uso do rack.",
+        "scope": "Rack de vidros no ponto de uso.",
+        "primary_indicator": indicator,
+        "team_roles": ["A confirmar"],
+        "multi_interface_process": True,
+        "customer_requirements_needed": True,
+    })
+    evidence = EvidenceRegistry([
+        EvidenceItem("D1", "Queda de vidros no ponto de uso, reportada no relato inicial.", "FATO"),
+        EvidenceItem("P1", "Fonte de dados e baseline a confirmar.", "A CONFIRMAR"),
+    ])
+    store = Database(tmp_path / "pilkington.sqlite")
+    coordinator = DMAICCoordinator(state, evidence, store=store)
+
+    initial = coordinator.advance()
+    assert initial.blocked
+    assert codes(initial) == {"DEFINE_MISSING_TEAM_ROLES"}
+    assert state.completed_phases == []
+
+    evidence.add(EvidenceItem("D3", "Alteração do rack solicitada no relato inicial.", "RECOMENDAÇÃO"))
+    assert coordinator.evaluate().blocked
+
+    evidence.add(EvidenceItem("D4", "Local e sequência da abertura esclarecidos no complemento.", "FATO"))
+    state.update_payload({
+        "problem_statement": "Vidros caíram quando o operador abriu a embalagem.",
+        "scope": "Ponto de uso, montagem de vidros do Doorless na Anchieta.",
+        "team_roles": ["operador do Doorless, que executa a abertura"],
+    })
+    define = coordinator.evaluate()
+    assert define.status == "READY_WITH_PENDING"
+    assert define.visible_evidence_ids == ["D1", "P1", "D3", "D4"]
+    assert define.hidden_evidence_count == 0
+    assert {decision.tool for decision in define.tools} == {"project_charter", "sipoc", "voc_ctq"}
+    assert coordinator.advance().phase == "MEASURE"
+
+    state.update_payload({
+        "primary_indicator": indicator,
+        "measurement_definition": "Um evento por abertura com queda, deduplicado entre fontes.",
+        "data_source": "A confirmar",
+        "baseline": "A medir",
+    })
+    measure = coordinator.advance()
+    assert measure.blocked
+    assert measure.next_phase is None
+    assert codes(measure) == {"MEASURE_MISSING_DATA_SOURCE", "MEASURE_MISSING_BASELINE"}
+    assert measure.visible_evidence_ids == define.visible_evidence_ids
+    assert not measure.tools
+
+    saved = store.load_project_state(state.project)
+    assert saved.phase == "MEASURE"
+    assert saved.completed_phases == ["DEFINE"]
+    assert all(saved.payload(phase) == {} for phase in ("ANALYZE", "IMPROVE", "CONTROL"))
+
+    resumed = DMAICCoordinator(saved, store.load_evidence_registry(saved.project), store=store).advance()
+    assert resumed.phase == "MEASURE"
+    assert resumed.blocked
+    assert codes(resumed) == codes(measure)
+    history = store.dataframe("dmaic_history", state.project)
+    assert history.iloc[0]["event"] == "advance_blocked"
+    assert history.loc[history["event"] == "phase_changed", "phase"].tolist() == ["MEASURE"]

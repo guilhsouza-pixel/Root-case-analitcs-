@@ -68,6 +68,34 @@ def test_define_allows_hypothesis_and_explicit_zero_baseline():
     assert result.ready
 
 
+@pytest.mark.parametrize(("phase", "payload", "blockers"), [
+    ("MEASURE", {
+        "primary_indicator": "ocorrências por período",
+        "measurement_definition": "contagem de eventos distintos por semana",
+        "data_source": "registro sintético do posto",
+        "baseline": 0,
+        "causes": [{"status": "CONFIRMADA", "evidence": "ensaio sintético"}],
+        "solution_committed": True,
+        "uses_future_result": True,
+    }, {"CAUSE_CONFIRMED_IN_MEASURE", "SOLUTION_IN_MEASURE", "FUTURE_INFORMATION_LEAK"}),
+    ("ANALYZE", {
+        "analysis_question": "Qual condição está associada ao evento?",
+        "evidence": "observações do teste",
+        "selected_improvement": "alternativa dada como escolhida",
+    }, {"SOLUTION_IN_ANALYZE"}),
+    ("IMPROVE", {
+        "selected_improvement": "alternativa selecionada no teste",
+        "implementation_evidence": "registro sintético da execução",
+        "uses_future_result": True,
+    }, {"FUTURE_INFORMATION_LEAK"}),
+], ids=["measure", "analyze", "improve"])
+def test_gate_blocks_future_phase_claims(phase, payload, blockers):
+    result = validate_phase(phase, payload)
+
+    assert not result.ready
+    assert {finding.code for finding in result.blockers} == blockers
+
+
 def test_analyze_accepts_lean_validation_without_ishikawa():
     result = validate_phase("ANALYZE", {
         "analysis_question": "A oportunidade é tecnicamente viável sem impacto de qualidade?",
@@ -78,11 +106,12 @@ def test_analyze_accepts_lean_validation_without_ishikawa():
     assert result.ready
 
 
-def test_analyze_blocks_validated_cause_without_evidence():
+@pytest.mark.parametrize("evidence", [None, " A confirmar "], ids=["ausente", "pendente"])
+def test_analyze_blocks_validated_cause_without_evidence(evidence):
     result = validate_phase("ANALYZE", {
         "analysis_question": "Qual hipótese explica o problema?",
         "evidence": "Dados do processo",
-        "causes": [{"name": "falha do operador", "status": "VALIDADA"}],
+        "causes": [{"name": "condição do processo", "status": "VALIDADA", "evidence": evidence}],
     })
     assert not result.ready
     assert "CAUSE_WITHOUT_EVIDENCE" in codes(result)
@@ -98,7 +127,12 @@ def test_measure_requires_baseline_and_source():
     assert "MEASURE_MISSING_BASELINE" in codes(result)
 
 
-def test_realized_saving_requires_evidence():
+@pytest.mark.parametrize(("status", "evidence"), [
+    ("REALIZADO", None),
+    ("REALIZADO", " Pendente "),
+    ("APROVADO FINANCEIRAMENTE", "A confirmar"),
+], ids=["ausente", "realizacao_pendente", "aprovacao_pendente"])
+def test_realized_saving_requires_evidence(status, evidence):
     result = validate_phase("CONTROL", {
         "control_indicator": "rotas/semana",
         "owner": "Transporte",
@@ -107,8 +141,9 @@ def test_realized_saving_requires_evidence():
         "sustainment_evidence": "4 semanas estáveis",
         "benefits": [{
             "type": "saving direto",
-            "status": "REALIZADO",
+            "status": status,
             "value": 100000,
+            "evidence": evidence,
         }],
     })
     assert not result.ready
@@ -230,13 +265,15 @@ def test_unknown_phase_is_blocked():
     assert "UNKNOWN_PHASE" in codes(result)
 
 
-def test_capability_claim_requires_stability_and_spec_source():
+@pytest.mark.parametrize("source", [None, " A definir "], ids=["ausente", "pendente"])
+def test_capability_claim_requires_stability_and_spec_source(source):
     result = validate_phase("MEASURE", {
         "primary_indicator": "dimensão",
         "measurement_definition": "medição por peça",
         "data_source": "sistema de medição",
         "baseline": 10,
         "capability_claimed": True,
+        "specification_limits_source": source,
     })
     assert not result.ready
     assert "CAPABILITY_WITHOUT_STABILITY" in codes(result)
@@ -258,13 +295,15 @@ def test_observed_min_max_cannot_be_used_as_specification_limits():
     assert "OBSERVED_RANGE_USED_AS_SPEC" in codes(result)
 
 
-def test_control_chart_claim_requires_method():
+@pytest.mark.parametrize("method", [None, " Não informado "], ids=["ausente", "pendente"])
+def test_control_chart_claim_requires_method(method):
     result = validate_phase("CONTROL", {
         "control_indicator": "processo",
         "owner": "Process Owner",
         "frequency": "diária",
         "reaction_plan": "reagir a causa especial",
         "control_chart_claimed": True,
+        "control_chart_method": method,
     })
     assert not result.ready
     assert "CONTROL_CHART_METHOD_REQUIRED" in codes(result)

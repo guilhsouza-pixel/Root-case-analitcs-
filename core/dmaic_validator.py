@@ -55,7 +55,7 @@ def validate_benefit(benefit: dict) -> list[GateFinding]:
     status = str(benefit.get("status", "")).upper().strip()
     if status and status not in BENEFIT_STATES:
         findings.append(GateFinding("INVALID_BENEFIT_STATUS", "BLOCKER", f"Status de benefício inválido: {status}."))
-    if status in {"REALIZADO", "APROVADO FINANCEIRAMENTE"} and not benefit.get("evidence"):
+    if status in {"REALIZADO", "APROVADO FINANCEIRAMENTE"} and not _has_value(benefit.get("evidence") or None):
         findings.append(GateFinding("FINANCIAL_EVIDENCE_REQUIRED", "BLOCKER", "Benefício realizado/aprovado exige evidência de realização ou validação financeira."))
     if benefit.get("type") in {"cost avoidance", "produtividade teórica", "benefício ambiental"} and benefit.get("direct_saving") is True:
         findings.append(GateFinding("FALSE_DIRECT_SAVING", "BLOCKER", "Cost avoidance, produtividade teórica ou benefício ambiental não podem ser classificados como saving direto."))
@@ -133,7 +133,7 @@ def validate_statistical_governance(payload: dict) -> list[GateFinding]:
                 "BLOCKER",
                 "Cp/Cpk não devem sustentar decisão de capacidade sem verificação prévia da estabilidade do processo.",
             ))
-        if not payload.get("specification_limits_source"):
+        if not _has_value(payload.get("specification_limits_source") or None):
             findings.append(GateFinding(
                 "SPEC_LIMITS_UNVERIFIED",
                 "BLOCKER",
@@ -145,7 +145,7 @@ def validate_statistical_governance(payload: dict) -> list[GateFinding]:
                 "BLOCKER",
                 "Mínimo e máximo observados não são limites de especificação.",
             ))
-    if payload.get("control_chart_claimed") and not payload.get("control_chart_method"):
+    if payload.get("control_chart_claimed") and not _has_value(payload.get("control_chart_method") or None):
         findings.append(GateFinding(
             "CONTROL_CHART_METHOD_REQUIRED",
             "BLOCKER",
@@ -158,9 +158,9 @@ def validate_cause(cause: dict, phase: str | None = None) -> list[GateFinding]:
     status = str(cause.get("status", "HIPÓTESE")).upper().strip()
     if status not in {"VALIDADA", "CAUSA RAIZ", "CONFIRMADA"}:
         return []
-    if phase == "DEFINE":
-        return [GateFinding("CAUSE_CONFIRMED_IN_DEFINE", "BLOCKER", "A confirmação de causa raiz pertence à etapa Analyze e exige evidência.")]
-    if not cause.get("evidence"):
+    if phase in {"DEFINE", "MEASURE"}:
+        return [GateFinding(f"CAUSE_CONFIRMED_IN_{phase}", "BLOCKER", "A confirmação de causa raiz pertence à etapa Analyze e exige evidência.")]
+    if not _has_value(cause.get("evidence") or None):
         return [GateFinding("CAUSE_WITHOUT_EVIDENCE", "BLOCKER", "Uma causa não pode ser validada sem evidência observável ou mensurável.")]
     return []
 
@@ -184,6 +184,14 @@ def validate_phase(phase: str, payload: dict) -> GateResult:
     for cause in payload.get("causes", []):
         findings.extend(validate_cause(cause, phase))
 
+    if payload.get("uses_future_result"):
+        findings.append(GateFinding("FUTURE_INFORMATION_LEAK", "BLOCKER", "A avaliação usa resultado que só estaria disponível em fase posterior."))
+
+    if phase in {"DEFINE", "MEASURE", "ANALYZE"} and (
+        payload.get("solution_committed") is True or _has_value(payload.get("selected_improvement"))
+    ):
+        findings.append(GateFinding(f"SOLUTION_IN_{phase}", "BLOCKER", "A seleção da solução pertence à etapa Improve."))
+
     if phase == "DEFINE":
         for key, label in [
             ("problem_statement", "declaração do problema/oportunidade"),
@@ -194,14 +202,8 @@ def validate_phase(phase: str, payload: dict) -> GateResult:
             if not _has_value(payload.get(key)):
                 findings.append(GateFinding("DEFINE_MISSING_" + key.upper(), "BLOCKER", f"Define sem {label} suficiente."))
 
-        if payload.get("uses_future_result"):
-            findings.append(GateFinding("FUTURE_INFORMATION_LEAK", "BLOCKER", "O Define está usando resultado que só seria conhecido em fase posterior."))
-
         if _has_value(payload.get("numeric_target")) and not _has_value(payload.get("baseline")):
             findings.append(GateFinding("TARGET_WITHOUT_BASELINE", "BLOCKER", "Meta numérica não deve ser validada sem baseline medido ou fonte equivalente."))
-
-        if payload.get("solution_committed") is True or _has_value(payload.get("selected_improvement")):
-            findings.append(GateFinding("SOLUTION_IN_DEFINE", "BLOCKER", "A seleção da solução pertence à etapa Improve."))
 
     elif phase == "MEASURE":
         for key, label in [

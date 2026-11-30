@@ -481,18 +481,23 @@ def render_dmaic(project: str) -> None:
     phase = st.tabs(list(DMAIC_ITEMS.keys()))
     existing = {(r.phase, r.item): r for r in saved.itertuples()} if not saved.empty else {}
     for tab, (phase_name, items) in zip(phase, DMAIC_ITEMS.items()):
+        previous_items = [
+            item for (saved_phase, item), row in existing.items()
+            if saved_phase == phase_name and item not in items and (row.completed or row.content)
+        ]
         with tab:
             with st.form(f"dmaic_{phase_name}"):
                 entries = []
-                for item in items:
+                for item in [*items, *previous_items]:
                     row = existing.get((phase_name, item))
                     done = st.checkbox(f"Concluir: {item}", value=bool(row.completed) if row else False, key=f"done_{phase_name}_{item}")
                     content = st.text_area(item, value=str(row.content) if row and row.content else "", key=f"content_{phase_name}_{item}")
                     entries.append((item, content, done))
                 if st.form_submit_button(f"Salvar {phase_name}", type="primary"):
-                    for item, content, done in entries:
-                        db.execute("DELETE FROM dmaic WHERE project=? AND phase=? AND item=?", (project, phase_name, item))
-                        db.execute("INSERT INTO dmaic(project,phase,item,content,completed) VALUES(?,?,?,?,?)", (project, phase_name, item, content, int(done)))
+                    with db.connect() as conn:
+                        for item, content, done in entries:
+                            conn.execute("DELETE FROM dmaic WHERE project=? AND phase=? AND item=?", (project, phase_name, item))
+                            conn.execute("INSERT INTO dmaic(project,phase,item,content,completed) VALUES(?,?,?,?,?)", (project, phase_name, item, content, int(done)))
                     st.success("Fase salva.")
 
 
@@ -553,6 +558,7 @@ def render_dmaic_coordinator(project: str) -> None:
     evidence = db.load_evidence_registry(project)
     phase = state.phase
     payload = state.payload()
+    result_key = f"coordinator_result_{project}"
     control_completed = phase == "CONTROL" and phase in state.completed_phases
 
     a, b, c = st.columns(3)
@@ -616,6 +622,7 @@ def render_dmaic_coordinator(project: str) -> None:
             if st.form_submit_button("Salvar dados da fase", type="primary"):
                 state.update_payload(values)
                 db.save_project_state(state)
+                st.session_state.pop(result_key, None)
                 st.success("Dados estruturados da fase salvos.")
                 st.rerun()
 
@@ -639,6 +646,7 @@ def render_dmaic_coordinator(project: str) -> None:
                     source=source.strip() or None,
                 ))
                 db.save_evidence_registry(project, evidence)
+                st.session_state.pop(result_key, None)
                 st.session_state[evidence_form_revision_key] = evidence_form_revision + 1
                 st.success("Evidência salva.")
                 st.rerun()
@@ -655,7 +663,6 @@ def render_dmaic_coordinator(project: str) -> None:
             st.dataframe(evidence_frame, use_container_width=True, hide_index=True)
 
     coordinator = DMAICCoordinator(state, evidence, store=db)
-    result_key = f"coordinator_result_{project}"
     last_result = st.session_state.get(result_key)
     if last_result is not None and last_result.phase != state.phase:
         last_result = None
