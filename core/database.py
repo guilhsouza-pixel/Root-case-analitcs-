@@ -106,7 +106,11 @@ class Database:
 
 
     def save_project_state(self, state) -> None:
-        self.execute(
+        with self.connect() as conn:
+            self._write_project_state(conn, state)
+
+    def _write_project_state(self, conn: sqlite3.Connection, state) -> None:
+        conn.execute(
             """
             INSERT INTO dmaic_projects(project, phase, phase_payloads, completed_phases, updated_at)
             VALUES(?, ?, ?, ?, CURRENT_TIMESTAMP)
@@ -155,33 +159,31 @@ class Database:
         )
 
     def save_evidence_registry(self, project: str, registry) -> None:
+        with self.connect() as conn:
+            self._write_evidence_registry(conn, project, registry)
+
+    def _write_evidence_registry(self, conn: sqlite3.Connection, project: str, registry) -> None:
         from core.evidence_registry import EvidenceItem
 
-        items = registry.all()
-        for item in items:
+        rows = []
+        for item in registry.all():
             if not isinstance(item, EvidenceItem):
                 raise TypeError("Registro de evidência inválido.")
+            rows.append((
+                project, item.id, item.text, item.classification,
+                item.available_from_phase, item.source,
+                json.dumps(item.metadata, ensure_ascii=False),
+            ))
 
-        with self.connect() as conn:
-            conn.execute("DELETE FROM dmaic_evidence WHERE project=?", (project,))
-            for item in items:
-                conn.execute(
-                    """
-                    INSERT INTO dmaic_evidence(
-                      project, evidence_id, text, classification, available_from_phase, source, metadata
-                    ) VALUES(?,?,?,?,?,?,?)
-                    """,
-                    (
-                        project,
-                        item.id,
-                        item.text,
-                        item.classification,
-                        item.available_from_phase,
-                        item.source,
-                        json.dumps(item.metadata, ensure_ascii=False),
-                    ),
-                )
-            conn.commit()
+        conn.execute("DELETE FROM dmaic_evidence WHERE project=?", (project,))
+        conn.executemany(
+            """
+            INSERT INTO dmaic_evidence(
+              project, evidence_id, text, classification, available_from_phase, source, metadata
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            rows,
+        )
 
     def load_evidence_registry(self, project: str):
         from core.evidence_registry import EvidenceItem, EvidenceRegistry
@@ -208,8 +210,20 @@ class Database:
             for row in rows
         ])
 
+    def save_coordinator_checkpoint(self, state, registry, event: str, details: dict) -> None:
+        with self.connect() as conn:
+            self._write_project_state(conn, state)
+            self._write_evidence_registry(conn, state.project, registry)
+            self._write_coordinator_history(conn, state.project, state.phase, event, details)
+
     def append_coordinator_history(self, project: str, phase: str, event: str, details: dict) -> None:
-        self.execute(
+        with self.connect() as conn:
+            self._write_coordinator_history(conn, project, phase, event, details)
+
+    def _write_coordinator_history(
+        self, conn: sqlite3.Connection, project: str, phase: str, event: str, details: dict
+    ) -> None:
+        conn.execute(
             """
             INSERT INTO dmaic_history(project, phase, event, details)
             SELECT ?, ?, ?, ?

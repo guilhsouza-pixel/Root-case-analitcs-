@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from core.dmaic_state import PHASES, ProjectState
@@ -37,36 +37,46 @@ class DMAICCoordinator:
         self.evidence = evidence or EvidenceRegistry()
         self.store = store
 
-    def _record(self, event: str, **details: Any) -> None:
-        self.state.record(event, **details)
+    def _save_event(self, state: ProjectState, event: str, details: dict) -> None:
         if self.store is not None:
-            self.store.append_coordinator_history(
-                self.state.project,
-                self.state.phase,
-                event,
-                details,
-            )
+            self.store.save_coordinator_checkpoint(state, self.evidence, event, details)
 
-    def _persist(self) -> None:
-        if self.store is None:
-            return
-        self.store.save_project_state(self.state)
-        self.store.save_evidence_registry(self.state.project, self.evidence)
+    def _record(self, event: str, **details: Any) -> None:
+        self._save_event(self.state, event, details)
+        self.state.record(event, **details)
 
     def evaluate(self) -> CoordinationResult:
         phase = self.state.phase
         payload = self.state.payload()
+        visible = self.evidence.visible(phase)
+        visible_ids = [item.id for item in visible]
+        pending_ids = [item.id for item in self.evidence.pending(phase)]
+        hidden_ids = {item.id for item in self.evidence.hidden(phase)}
+        decision_ids = payload.get("decision_evidence_ids", [])
         payload["evidence_items"] = self.evidence.as_validator_payload(phase)
+        if any(item_id in hidden_ids for item_id in decision_ids):
+            payload["uses_future_result"] = True
 
-        gate = validate_phase(phase, payload)
-        pending = self.evidence.pending(phase)
+        findings = validate_phase(phase, payload).findings
+        for item_id in decision_ids:
+            if item_id in pending_ids:
+                findings.append(GateFinding(
+                    "PENDING_DECISION_EVIDENCE", "BLOCKER",
+                    f"A evidência {item_id} está pendente e ainda não sustenta a decisão.",
+                ))
+            elif item_id not in visible_ids and item_id not in hidden_ids:
+                findings.append(GateFinding(
+                    "DECISION_EVIDENCE_NOT_FOUND", "BLOCKER",
+                    f"A evidência {item_id} não está cadastrada.",
+                ))
         tools = select_tools(phase, payload)
 
-        if not gate.ready:
+        blocker_codes = [item.code for item in findings if item.severity == "BLOCKER"]
+        if blocker_codes:
             status = "BLOCKED"
             next_phase = None
         else:
-            status = "READY_WITH_PENDING" if pending else "READY"
+            status = "READY_WITH_PENDING" if pending_ids else "READY"
             if phase == "CONTROL":
                 next_phase = None
             else:
@@ -77,20 +87,23 @@ class DMAICCoordinator:
             phase=phase,
             status=status,
             next_phase=next_phase,
-            findings=gate.findings,
+            findings=findings,
             tools=tools,
-            visible_evidence_ids=[item.id for item in self.evidence.visible(phase)],
-            hidden_evidence_count=len(self.evidence.hidden(phase)),
-            pending_evidence_ids=[item.id for item in pending],
+            visible_evidence_ids=visible_ids,
+            hidden_evidence_count=len(hidden_ids),
+            pending_evidence_ids=pending_ids,
         )
         self._record(
             "gate_evaluated",
             status=status,
             next_phase=next_phase,
-            blockers=[item.code for item in gate.blockers],
+            blockers=blocker_codes,
             tools=[item.tool for item in tools],
+            visible_evidence=[asdict(item) for item in visible],
+            hidden_evidence_count=result.hidden_evidence_count,
+            pending_evidence_ids=pending_ids,
+            decision_evidence_ids=[item_id for item_id in decision_ids if item_id in visible_ids],
         )
-        self._persist()
         return result
 
     def advance(self) -> CoordinationResult:
@@ -104,27 +117,25 @@ class DMAICCoordinator:
                     if item.severity == "BLOCKER"
                 ],
             )
-            self._persist()
             return result
 
+        completed = list(self.state.completed_phases)
+        if self.state.phase not in completed:
+            completed.append(self.state.phase)
         if result.next_phase is None:
-            if self.state.phase not in self.state.completed_phases:
-                self._record("dmaic_completed", status=result.status)
+            if completed != self.state.completed_phases:
+                details = {"status": result.status}
+                self._save_event(
+                    replace(self.state, completed_phases=completed), "dmaic_completed", details,
+                )
                 self.state.completed_phases.append(self.state.phase)
-                self._persist()
+                self.state.record("dmaic_completed", **details)
             return result
 
-        previous_phase = self.state.phase
+        self._save_event(
+            replace(self.state, phase=result.next_phase, completed_phases=completed),
+            "phase_changed",
+            {"previous_phase": self.state.phase, "new_phase": result.next_phase},
+        )
         self.state.move_to(result.next_phase)
-        if self.store is not None:
-            self.store.append_coordinator_history(
-                self.state.project,
-                self.state.phase,
-                "phase_changed",
-                {
-                    "previous_phase": previous_phase,
-                    "new_phase": self.state.phase,
-                },
-            )
-        self._persist()
         return self.evaluate()

@@ -1,9 +1,12 @@
+import json
 from pathlib import Path
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from core.database import Database
+from core.dmaic_state import ProjectState
+from core.evidence_registry import EvidenceItem, EvidenceRegistry
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -188,3 +191,37 @@ def test_original_dmaic_page_keeps_saved_checklist_items_editable(isolated_datab
     saved = isolated_database.dataframe("dmaic", project).set_index("item")
     assert saved.loc["Problema", "content"] == "Registro atualizado"
     assert saved.loc["Problema", "completed"] == 1
+
+
+def test_ui_saves_decision_links_and_offers_only_released_evidence(isolated_database):
+    project = "Vínculo de evidência"
+    state = ProjectState(project)
+    state.update_payload({
+        "problem_statement": "Investigar desvio", "scope": "Posto de conferência",
+        "primary_indicator": "Ocorrências", "team_roles": ["Operação"],
+    })
+    isolated_database.save_project_state(state)
+    isolated_database.save_evidence_registry(project, EvidenceRegistry([
+        EvidenceItem("D1", "Registro disponível", "FATO", source="Registro v1"),
+        EvidenceItem("D2", "Pendência", "A CONFIRMAR"),
+        EvidenceItem("M1", "Registro futuro", "FATO", "MEASURE"),
+    ]))
+
+    app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+    app.sidebar.text_input[0].set_value(project)
+    app.sidebar.radio[0].set_value("Coordenador DMAIC")
+    app.run()
+    _assert_no_exceptions(app)
+
+    decision = next(item for item in app.multiselect if item.label == "Evidências que sustentam a decisão")
+    assert decision.options == ["D1"]
+    decision.set_value(["D1"])
+    next(button for button in app.button if button.label == "Salvar dados da fase").click().run()
+    next(button for button in app.button if button.label == "Avaliar gate").click().run()
+    _assert_no_exceptions(app)
+    assert isolated_database.load_project_state(project).payload()["decision_evidence_ids"] == ["D1"]
+    details = json.loads(isolated_database.dataframe("dmaic_history", project).iloc[0].details)
+    assert details["decision_evidence_ids"] == ["D1"]
+    assert details["visible_evidence"][0]["source"] == "Registro v1"
+    assert details["pending_evidence_ids"] == ["D2"]
+    assert details["hidden_evidence_count"] == 1

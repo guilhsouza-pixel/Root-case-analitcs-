@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from core.schema import normalize
+
 PHASE_ORDER = {
     "DEFINE": 1,
     "MEASURE": 2,
@@ -57,8 +59,16 @@ def validate_benefit(benefit: dict) -> list[GateFinding]:
         findings.append(GateFinding("INVALID_BENEFIT_STATUS", "BLOCKER", f"Status de benefício inválido: {status}."))
     if status in {"REALIZADO", "APROVADO FINANCEIRAMENTE"} and not _has_value(benefit.get("evidence") or None):
         findings.append(GateFinding("FINANCIAL_EVIDENCE_REQUIRED", "BLOCKER", "Benefício realizado/aprovado exige evidência de realização ou validação financeira."))
-    if benefit.get("type") in {"cost avoidance", "produtividade teórica", "benefício ambiental"} and benefit.get("direct_saving") is True:
-        findings.append(GateFinding("FALSE_DIRECT_SAVING", "BLOCKER", "Cost avoidance, produtividade teórica ou benefício ambiental não podem ser classificados como saving direto."))
+    benefit_type = normalize(benefit.get("type"))
+    avoided_capex = benefit_type in {
+        "capex evitado", "investimento de implantacao evitado",
+        "investimento de implantacao evitado capex", "capex avoidance",
+    }
+    indirect_benefit = benefit_type in {"cost avoidance", "produtividade teorica", "beneficio ambiental"}
+    if (avoided_capex or indirect_benefit) and benefit.get("direct_saving") is True:
+        findings.append(GateFinding("FALSE_DIRECT_SAVING", "BLOCKER", "CAPEX evitado, cost avoidance, produtividade teórica ou benefício ambiental não podem ser classificados como saving direto."))
+    if avoided_capex and benefit.get("recurring") is True:
+        findings.append(GateFinding("RECURRING_CAPEX_AVOIDANCE", "BLOCKER", "CAPEX de implantação evitado é um benefício pontual."))
     return findings
 
 

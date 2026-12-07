@@ -560,6 +560,7 @@ def render_dmaic_coordinator(project: str) -> None:
     payload = state.payload()
     result_key = f"coordinator_result_{project}"
     control_completed = phase == "CONTROL" and phase in state.completed_phases
+    visible_evidence = evidence.visible(phase)
 
     a, b, c = st.columns(3)
     a.metric("Fase atual", phase)
@@ -619,6 +620,16 @@ def render_dmaic_coordinator(project: str) -> None:
                 values["control_chart_claimed"] = st.checkbox("Usar CEP como evidência de estabilidade", value=bool(payload.get("control_chart_claimed", False)))
                 values["control_chart_method"] = st.text_input("Tipo/método da carta de controle", value=str(payload.get("control_chart_method", "")))
 
+            decision_options = [
+                item.id for item in visible_evidence if item.classification.upper().strip() != "A CONFIRMAR"
+            ]
+            values["decision_evidence_ids"] = st.multiselect(
+                "Evidências que sustentam a decisão",
+                decision_options,
+                default=[item_id for item_id in payload.get("decision_evidence_ids", [])
+                         if item_id in decision_options],
+                key=f"decision_evidence_{project}_{phase}",
+            )
             if st.form_submit_button("Salvar dados da fase", type="primary"):
                 state.update_payload(values)
                 db.save_project_state(state)
@@ -651,7 +662,6 @@ def render_dmaic_coordinator(project: str) -> None:
                 st.success("Evidência salva.")
                 st.rerun()
 
-        visible_evidence = evidence.visible(phase)
         if visible_evidence:
             evidence_frame = pd.DataFrame([{
                 "ID": item.id,

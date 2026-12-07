@@ -1,6 +1,40 @@
 # Homologação dos Agentes Lean Six Sigma
 
-Atualização de 30/11/2026. Revisão do PR nº 6 com recorte até 28/11/2026.
+Atualização de 07/12/2026. A base desta rodada é o commit `c86fd0e31` do PR nº 6.
+
+## Rodada de 07/12/2026 — casos 005 a 007
+
+| Verificação | Antes | Depois |
+|---|---|---|
+| Suíte do PR nº 6 | 76 aprovados na base `c86fd0e31`. A suíte ampliada aplicada à mesma base registrou 78 aprovados e 10 falhas | 88 aprovados, inclusive os 76 originais |
+| Benefício financeiro | CAPEX evitado podia passar como saving direto ou recorrente. Variação de grafia de cost avoidance escapava da regra | CAPEX evitado pontual; classificação de saving direto e recorrência indevidas bloqueadas. A aprovação financeira requer evidência |
+| Decisão por fase | O registro filtrava a exibição, mas um ID de evidência futura, pendente ou inexistente podia sustentar formalmente o gate | O vínculo opcional de suporte à decisão verifica existência, fase de liberação e pendência. A interface oferece as evidências liberadas e disponíveis para seleção |
+| Histórico | O parecer guardava status, bloqueios e ferramentas. Uma revisão da evidência impedia recuperar o conteúdo original consultado | Cada nova avaliação grava o retrato da evidência visível com ID, texto, classificação, fase, fonte e metadados registrados. Evidência futura aparece apenas no contador |
+| Gravação e retomada | Uma falha SQLite podia deixar estado ou histórico sem a evidência correspondente | Estado, evidências e evento são gravados em uma transação. Falhas de gravação e de transição foram simuladas. A retomada conserva o gate e o encerramento é registrado uma vez |
+
+### Execução dos casos
+
+| Caso | Resultado | Evidência e critério de continuação |
+|---|---|---|
+| 005 · Denso | Definir pronto. Medir bloqueado após a reabertura, com apenas Definir concluído | Capacidade de referência reportada é um diagnóstico. Norma vigente, escopo por peça e período, custo faturado e viagens executadas são necessários para o baseline do custo. A capacidade proposta foi testada aritmeticamente fora da fase ativa. Conversão em viagens ou saving depende de evidência operacional e financeira |
+| 006 · Sintético cego | Cinco fases concluídas e um único encerramento no SQLite após a reabertura | Pacotes fictícios liberados na ordem D1, M1, M2, A1, A2, I1, I2, I3, C1, C2. Cinco bloqueios previstos: denominador incompleto, ensaio principal ausente, piloto pendente, implantação pendente e série de sustentação ausente. A chave independente do avaliador foi conferida contra baseline de 10%, ensaio de 4% versus 26%, piloto de 1,5% e acompanhamento de 1,5%. A interpretação causal se limita ao ensaio. O acompanhamento comprova o critério do caso na janela de quatro semanas |
+| 007 · SAGA | Definir pronto. Medir bloqueado após a reabertura, com apenas Definir concluído. Comparativo financeiro verificado em ensaio isolado | O orçamento de referência mede investimento. O baseline operacional exige dados da capacidade no pico e da continuidade do atendimento. CAPEX evitado é pontual. Aprovação HG5 foi relatada; o documento primário, a instalação e a sustentação operacional permanecem a confirmar |
+
+Nos dois casos reais, Medir registrou `MEASURE_MISSING_DATA_SOURCE` e `MEASURE_MISSING_BASELINE`. As fases posteriores ficaram sem entradas de decisão. Os replays com dados operacionais foram executados em ambiente isolado. Os testes versionados usam dados fictícios ou anonimizados. O Coordenador avalia o que está estruturado no formulário e no payload. A procedência, a disponibilidade por data e o recorte dependem de conferência documental.
+
+### Integração avaliada com o PR nº 5
+
+O Git reproduziu um conflito em `app.py` no bloco de imports. Em uma cópia de integração, manter os imports do Coordenador e do importador permitiu executar **93 testes**. Dois ensaios adicionais no Streamlit aplicaram mapeamento de um XLSX renomeado e de uma tabela HTML com extensão `.xls`, e depois abriram e avaliaram o Coordenador.
+
+Um terceiro ensaio, com SpreadsheetML 2003 genuíno em um `.xls` fictício, falhou. `detect_kind` encontra `<Table>` e escolhe HTML antes de verificar o XML do Workbook. O importador responde que nenhuma tabela HTML foi encontrada. O PR nº 5 precisa de cobertura e correção desse formato antes do aceite da importação corporativa. A combinação foi avaliada em cópia local. [PR nº 5](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/5)
+
+### Comandos executados
+
+- `python -m pytest -q` com Python 3.12 e as dependências de `requirements-dev.txt`.
+- `python -m pytest -q tests/test_dmaic_homologation.py tests/test_app_coordinator_ui.py` para reproduzir os caminhos públicos desta rodada.
+- `python -m compileall -q core app.py tests` e `git diff --check`.
+
+Os resultados abaixo registram a rodada anterior, de 30/11/2026, com recorte até 28/11/2026.
 
 ## Situação
 
@@ -209,9 +243,9 @@ O roteiro reproduziu as três entradas de Definir da revisão 03. O primeiro rel
 
 O SQLite registrou `MEASURE` como fase atual, somente `DEFINE` concluído e `advance_blocked` na última tentativa. As entradas de Analisar, Melhorar e Controlar permaneceram vazias. Em um ensaio técnico independente com evidências fictícias, cada fase bloqueou diante de um requisito ausente, avançou após a entrada correspondente e liberou seu marcador na ordem prevista. O encerramento registrou cinco fases concluídas e um evento mesmo após reabrir e repetir a ação.
 
-## Próximos casos de teste preparados
+## Roteiros preparados na rodada de 30/11/2026
 
-O roteiro começa em Definir para cada caso. A cada gate, registrar fonte e data de disponibilidade dos itens, dados liberados, ferramentas, decisão e condição de retomada. As três execuções estão pendentes.
+O roteiro começa em Definir para cada caso. A cada gate, registrar fonte e data de disponibilidade dos itens, dados liberados, ferramentas, decisão e condição de retomada. Os resultados de execução constam na rodada de 07/12/2026.
 
 | Caso | Entrada e critério de aceite |
 |---|---|
