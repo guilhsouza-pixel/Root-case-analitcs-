@@ -1,8 +1,11 @@
 from io import BytesIO
+from pathlib import Path
 
 import pandas as pd
+import pytest
 
-from core.importer import detect_kind, list_sheets, load_uploaded
+from core.importer import ImportErrorDetail, detect_kind, list_sheets, load_uploaded
+from core.schema import suggest_mapping
 
 
 class Uploaded:
@@ -65,3 +68,94 @@ def test_duplicate_column_names_are_made_unique():
     uploaded = Uploaded("duplicadas.csv", raw)
     frame = load_uploaded(uploaded)
     assert len(set(frame.columns)) == len(frame.columns)
+
+
+SPREADSHEETML = """<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<ss:Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+             xmlns="urn:schemas-microsoft-com:office:spreadsheet">
+  <Worksheet ss:Name="Dados"><Table>
+    <Row>
+      <Cell><Data ss:Type="String"> Fornecedor </Data></Cell>
+      <Cell ss:Index="3" ss:MergeAcross="1"><Data ss:Type="String">Quantidade</Data></Cell>
+      <Cell><Data ss:Type="String">Quantidade</Data></Cell>
+    </Row>
+    <Row>
+      <Cell><Data ss:Type="String">Fictício A</Data></Cell>
+      <Cell ss:Index="3"><Data ss:Type="Number">28</Data></Cell>
+      <Cell ss:Index="5"><Data ss:Type="Number">2.5</Data></Cell>
+    </Row>
+    <Row ss:Index="4">
+      <Cell><Data ss:Type="String">Fictício B</Data></Cell>
+      <Cell ss:Index="3"><Data ss:Type="Number">4</Data></Cell>
+    </Row>
+  </Table></Worksheet>
+  <Worksheet ss:Name="Resumo"><Table>
+    <Row><Cell><Data ss:Type="String">Conferido</Data></Cell>
+         <Cell><Data ss:Type="String">Data</Data></Cell></Row>
+    <Row><Cell><Data ss:Type="Boolean">1</Data></Cell>
+         <Cell><Data ss:Type="DateTime">2026-01-15T00:00:00.000</Data></Cell></Row>
+  </Table></Worksheet>
+  <Worksheet ss:Name="Sem dados"><Table/></Worksheet>
+</ss:Workbook>"""
+
+
+def test_genuine_binary_xls():
+    file = Path(__file__).parent / "fixtures" / "importacao_ficticia_biff8.xls"
+    uploaded = Uploaded(file.name, file.read_bytes())
+    assert detect_kind(uploaded) == "xls"
+    assert list_sheets(uploaded) == ["Dados", "Resumo"]
+    assert load_uploaded(uploaded, "Dados").to_dict("records") == [
+        {"Fornecedor": "Fictício A", "Quantidade": 28}
+    ]
+    assert load_uploaded(uploaded, "Resumo").iloc[0]["Total"] == 28
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_genuine_spreadsheetml_xls_preserves_types_indexes_and_sheets(encoding):
+    uploaded = Uploaded("exportacao.xls", SPREADSHEETML.encode(encoding))
+    assert detect_kind(uploaded) == "spreadsheetml"
+    assert list_sheets(uploaded) == ["Dados", "Resumo", "Sem dados"]
+    frame = load_uploaded(uploaded, "Dados")
+    assert frame.columns.tolist() == [
+        "Fornecedor", "coluna_2", "Quantidade", "coluna_4", "Quantidade_2"
+    ]
+    assert frame.loc[0, "Fornecedor"] == "Fictício A"
+    assert frame.loc[0, "Quantidade"] == 28
+    assert frame.loc[0, "Quantidade_2"] == 2.5
+    assert frame.iloc[1].isna().all()
+    assert frame.loc[2, "Quantidade"] == 4
+    summary = load_uploaded(uploaded, 1)
+    assert bool(summary.loc[0, "Conferido"])
+    assert summary.loc[0, "Data"] == pd.Timestamp("2026-01-15")
+    assert suggest_mapping(frame.columns.tolist())["quantidade"] == "Quantidade"
+
+
+@pytest.mark.parametrize(("name", "message"), [
+    ("Inexistente", "A aba selecionada não existe"),
+    ("Sem dados", "não contém linhas de dados"),
+])
+def test_spreadsheetml_sheet_errors(name, message):
+    with pytest.raises(ImportErrorDetail, match=message):
+        load_uploaded(Uploaded("exportacao.xls", SPREADSHEETML.encode()), name)
+
+
+def test_generic_html_with_xml_header_still_uses_html_reader():
+    raw = b"<?xml version='1.0'?><html><table><tr><th>A</th></tr><tr><td>7</td></tr></table></html>"
+    uploaded = Uploaded("exportacao.xls", raw)
+    assert detect_kind(uploaded) == "html"
+    assert load_uploaded(uploaded).iloc[0]["A"] == 7
+
+
+@pytest.mark.parametrize(("uploaded", "message"), [
+    (Uploaded("vazio.xls", b""), "O arquivo está vazio"),
+    (Uploaded("inválido.xlsx", b"PK\x03\x04foo"), "formato detectado: xlsx"),
+])
+def test_import_keeps_actionable_error_messages(uploaded, message):
+    with pytest.raises(ImportErrorDetail, match=message):
+        load_uploaded(uploaded)
+
+
+def test_normalized_headers_do_not_collide_with_preexisting_suffix():
+    raw = b"<table><tr><th>A</th><th>A</th><th>A_2</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"
+    assert load_uploaded(Uploaded("exportacao.xls", raw)).columns.is_unique

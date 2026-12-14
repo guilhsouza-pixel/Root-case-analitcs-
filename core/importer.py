@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from datetime import datetime
 from io import BytesIO, StringIO
+from collections.abc import Iterable
 from typing import Any
 
 import pandas as pd
+from lxml import etree
 
 
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 ZIP_MAGIC = b"PK\x03\x04"
+SPREADSHEET = "{urn:schemas-microsoft-com:office:spreadsheet}"
 
 
 class ImportErrorDetail(ValueError):
@@ -40,6 +44,17 @@ def detect_kind(uploaded: Any) -> str:
         return "xls"
     if raw.startswith(ZIP_MAGIC):
         return "xlsx"
+    if head.startswith((b"<", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff", b"\x00<")):
+        try:
+            _, root = next(etree.iterparse(
+                BytesIO(raw), events=("start",), load_dtd=False, no_network=True,
+                resolve_entities=False,
+            ))
+        except (etree.XMLSyntaxError, StopIteration):
+            pass
+        else:
+            if root.tag == SPREADSHEET + "Workbook":
+                return "spreadsheetml"
     if lower.startswith((b"<html", b"<!doctype html")) or b"<table" in lower[:2048]:
         return "html"
     if lower.startswith(b"<?xml") or b"<workbook" in lower[:2048]:
@@ -90,6 +105,99 @@ def _read_html_bytes(raw: bytes, sheet_name: str | int | None = None) -> pd.Data
     return tables[index]
 
 
+def _spreadsheet_worksheets(raw: bytes) -> list[tuple[str, etree._Element]]:
+    parser = etree.XMLParser(load_dtd=False, no_network=True, resolve_entities=False)
+    root = etree.fromstring(raw, parser)
+    if root.getroottree().docinfo.doctype:
+        raise ImportErrorDetail("O Workbook SpreadsheetML declara um DTD não suportado.")
+    return [
+        (sheet.get(SPREADSHEET + "Name") or f"Aba {index}", sheet)
+        for index, sheet in enumerate(root.findall(SPREADSHEET + "Worksheet"), start=1)
+    ]
+
+
+def _spreadsheet_cell(cell: etree._Element) -> object:
+    data = cell.find(SPREADSHEET + "Data")
+    if data is None:
+        return None
+    value = "".join(data.itertext())
+    kind = data.get(SPREADSHEET + "Type")
+    if kind == "Number":
+        return int(value) if value.strip().lstrip("+-").isdigit() else float(value)
+    if kind == "Boolean":
+        return {"0": False, "1": True}[value.strip()]
+    if kind == "DateTime":
+        return datetime.fromisoformat(value)
+    return value
+
+
+def _read_spreadsheetml(raw: bytes, sheet_name: str | int | None) -> pd.DataFrame:
+    sheets = _spreadsheet_worksheets(raw)
+    if not sheets:
+        raise ImportErrorDetail("Nenhuma aba foi encontrada no Workbook SpreadsheetML.")
+    if isinstance(sheet_name, str):
+        sheet = dict(sheets).get(sheet_name)
+        if sheet is None:
+            raise ImportErrorDetail("A aba selecionada não existe no Workbook SpreadsheetML.")
+    else:
+        index = 0 if sheet_name is None else sheet_name
+        if not 0 <= index < len(sheets):
+            raise ImportErrorDetail("A aba selecionada não existe no Workbook SpreadsheetML.")
+        _, sheet = sheets[index]
+
+    table = sheet.find(SPREADSHEET + "Table")
+    if table is None:
+        return pd.DataFrame()
+    rows: list[list[object]] = []
+    next_row = 1
+    for row in table.findall(SPREADSHEET + "Row"):
+        row_index = int(row.get(SPREADSHEET + "Index", next_row))
+        if not next_row <= row_index <= 65_536:
+            raise ImportErrorDetail("Índice de linha inválido no Workbook SpreadsheetML.")
+        if rows:
+            rows.extend([] for _ in range(row_index - next_row))
+        next_row = row_index + 1
+
+        values: list[object] = []
+        next_column = 1
+        for cell in row.findall(SPREADSHEET + "Cell"):
+            column = int(cell.get(SPREADSHEET + "Index", next_column))
+            span = int(cell.get(SPREADSHEET + "MergeAcross", 0))
+            if span < 0 or not next_column <= column <= column + span <= 256:
+                raise ImportErrorDetail("Índice ou mesclagem de coluna inválido no Workbook SpreadsheetML.")
+            values.extend([None] * (column - next_column))
+            values.append(_spreadsheet_cell(cell))
+            values.extend([None] * span)
+            next_column = column + span + 1
+        rows.append(values)
+
+    while rows and all(value is None for value in rows[-1]):
+        rows.pop()
+    if not rows:
+        return pd.DataFrame()
+    width = max(map(len, rows))
+    header, *data = rows
+    columns = header + [None] * (width - len(header))
+    return pd.DataFrame([row + [None] * (width - len(row)) for row in data], columns=columns)
+
+
+def _normalized_headers(columns: Iterable[object]) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for index, value in enumerate(columns, start=1):
+        base = "" if value is None else str(value).strip()
+        if not base or base.lower() == "nan":
+            base = f"coluna_{index}"
+        name = base
+        suffix = 2
+        while name in seen:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        seen.add(name)
+        names.append(name)
+    return names
+
+
 def list_sheets(uploaded: Any) -> list[str]:
     kind = detect_kind(uploaded)
     raw = _bytes(uploaded)
@@ -101,7 +209,9 @@ def list_sheets(uploaded: Any) -> list[str]:
         if kind == "html":
             tables = pd.read_html(BytesIO(raw))
             return [f"Tabela {i + 1}" for i in range(len(tables))]
-        # SpreadsheetML XML e arquivos texto não têm suporte confiável a múltiplas abas aqui.
+        if kind == "spreadsheetml":
+            return [name for name, _ in _spreadsheet_worksheets(raw)]
+        # Arquivos de texto ou XML genérico não têm abas.
         return []
     except Exception as exc:
         raise ImportErrorDetail(
@@ -136,8 +246,9 @@ def load_uploaded(uploaded: Any, sheet_name: str | int | None = None) -> pd.Data
             elif isinstance(sheet_name, int):
                 index = sheet_name
             frame = _read_html_bytes(raw, index)
+        elif kind == "spreadsheetml":
+            frame = _read_spreadsheetml(raw, sheet_name)
         elif kind == "xml":
-            # Tentativa principal para SpreadsheetML/HTML-like exportado como XLS.
             try:
                 tables = pd.read_html(BytesIO(raw))
                 if tables:
@@ -162,16 +273,5 @@ def load_uploaded(uploaded: Any, sheet_name: str | int | None = None) -> pd.Data
     if frame is None or frame.empty:
         raise ImportErrorDetail("O arquivo foi lido, mas não contém linhas de dados.")
 
-    # Evita nomes de coluna duplicados/NaN que quebram widgets e mapeamento.
-    cols: list[str] = []
-    seen: dict[str, int] = {}
-    for idx, col in enumerate(frame.columns):
-        base = str(col).strip()
-        if not base or base.lower() == "nan":
-            base = f"coluna_{idx + 1}"
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        cols.append(base if count == 0 else f"{base}_{count + 1}")
-    frame.columns = cols
-
+    frame.columns = _normalized_headers(frame.columns)
     return frame
