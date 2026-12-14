@@ -1,5 +1,72 @@
 # Homologação dos Agentes Lean Six Sigma
 
+## Rodada integrada de 14/12/2026
+
+**Parecer técnico: apto para homologação integrada em ambiente de teste.** A branch `feat/dmaic-integrated-homologation` reúne o Coordenador DMAIC e o importador, com 117 testes locais aprovados. Foram preservados os 88 testes originais. O aceite de uso corporativo requer um arquivo real autorizado ou anonimizado que mantenha a estrutura do exportador, a continuidade de um percurso real completo com evidências primárias e a homologação de armazenamento durável antes de produção.
+
+| Referência | Estado verificado no início |
+|---|---|
+| [PR nº 6 · Coordenador DMAIC](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/6) | Aberto em rascunho. Head `90be407b47390d94afeec1a5ebb7d26c640f600b`. 88 testes locais e [88 no Actions](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/47860228627) |
+| [PR nº 5 · Importador](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/5) | Aberto em rascunho. Head `d20ea7e073b12c8edf1379e0f46df24f3473b442`. Sem run de PR localizado no head consultado |
+| Base comum | `main` em `ff25eba56e24b5c870775105be6c99bda32e94ad` |
+| Integração antes da correção | 93 testes. O conflito em `app.py` foi resolvido preservando os imports do Coordenador, do registro de evidências e do importador. [Merge na branch experimental](https://github.com/guilhsouza-pixel/Root-case-analitcs-/commit/7e6ced2d03ae5d42668e9250b2f0be14df209260) |
+
+### Antes e depois
+
+| Verificação | Antes | Depois |
+|---|---|---|
+| SpreadsheetML 2003 em `.xls` | Reproduziu `detect_kind: html` e erro de ausência de tabela HTML | Raiz `Workbook` no namespace SpreadsheetML reconhecida antes de HTML. Leitura de abas, células tipadas, lacunas e índices. Mesmo arquivo de reprodução devolveu `Quantidade = 28`. [Correção](https://github.com/guilhsouza-pixel/Root-case-analitcs-/commit/d018a633f18fe73a61f0945aed89412032892de1) |
+| Evidências | A fase controlava a liberação. Fonte e metadados já podiam acompanhar o snapshot. Faltavam campos estruturados para período e disponibilidade | A fase e a data de corte controlam a disponibilidade. O parecer mantém origem, período, disponibilidade, classificação, IDs e vínculos estruturados com gate, causa ou benefício |
+| Edição e recuperação | O checkpoint já era transacional, com snapshot para evidências visíveis | O esquema SQLite anterior é atualizado preservando registros e histórico. Um snapshot conserva o que o gate consultou mesmo após edição ou reabertura do projeto |
+| Formulários | Y, baseline e notas de evidência disponíveis. Alinhamento, causa e classificação financeira dependiam do payload | Streamlit registra o papel de Y/X, alinhamento do baseline, causa e vínculo probatório, tipo, valor e status financeiro, recorrência e referência de dupla contagem |
+| Suíte e cronologia | 88 testes no Coordenador e 93 na integração inicial | 117 testes locais. O TC008 foi congelado e executado à parte, com primeira saída preservada e quatro bloqueios esperados observados |
+
+### Matriz de importação
+
+| Formato | Entrada fictícia verificada | Verificações |
+|---|---|---|
+| XLS binário | Fixture BIFF8 de duas abas | Assinatura OLE, abas, leitura por nome e quantidade numérica |
+| XLSX | Workbook OOXML de duas abas | Assinatura ZIP, listagem de abas, seleção e soma |
+| XLSX renomeado | Mesmo conteúdo com extensão `.xls` | Detecção por conteúdo e mapeamento real no Streamlit |
+| CSV | CSV Windows-1252 e cabeçalhos duplicados | Acentuação, delimitador, valores e unicidade de cabeçalho |
+| HTML | Tabela com extensão `.xls` e HTML com declaração XML | Preservação do leitor HTML e mapeamento real no Streamlit |
+| SpreadsheetML 2003 | Workbook no namespace Excel 2003 com extensão `.xls`, incluindo UTF-8, BOM e UTF-16 | Detecção, seleção por nome/índice, tipos, células mescladas, colunas/linhas com lacunas, cabeçalhos e mapeamento real no Streamlit |
+| Erros | Arquivo vazio, XLSX inválido, aba ausente ou vazia | Mensagens tratadas na interface, com origem da falha preservada |
+
+### Regressão dos sete casos e segundo caso cego
+
+| Caso | Resultado da regressão versionada |
+|---|---|
+| 001 · Megatech | Liberação progressiva, validação técnica com ferramenta por contexto, evidência de implantação e percurso DMAIC |
+| 002 · Bosch | Bloqueio de premissa material conflitante e de X como Y. Estimativa preservada como estimativa |
+| 003 · Planmar | Inventário aceito como contexto. Gate rejeita seu uso como baseline de outro indicador |
+| 004 · Pilkington | Bloqueio de causa/solução antecipadas e de baseline/fonte pendentes após recuperação |
+| 005 · Denso | Driver de capacidade rejeitado como baseline do custo de transporte |
+| 006 · Sintético cego | Reexecução das cinco fases, pacotes progressivos e encerramento único no SQLite |
+| 007 · SAGA | Classificação de CAPEX evitado como pontual, com bloqueio de saving direto ou recorrência indevidos |
+
+O TC008 passou pelas cinco fases no primeiro ensaio e comparou nove decisões com a chave independente do código do Coordenador. A regressão dos casos históricos refere-se às evidências e testes versionados. [Relatório do TC008 e primeiro resultado](homologation/tc008/RELATORIO.md)
+
+### Catálogo de ferramentas e critérios verificados
+
+Nesta rodada, **homologada no recorte** indica cobertura reproduzível da regra ou cálculo indicado. **Recomendada** indica o roteamento contextual do Coordenador. Algumas ferramentas possuem formulários na aplicação e ainda precisam de validação metodológica de ponta a ponta.
+
+| Etapa | Implementado | Recomendado pelo Coordenador | Homologado no recorte |
+|---|---|---|---|
+| Definir | Formulário de problema, escopo, papéis e indicador. Checklist legado | Project Charter, SIPOC e VOC/CTQ conforme sinais do caso | Campos obrigatórios, meta sem baseline, cronologia de solução e causa. SIPOC e VOC/CTQ sem execução automatizada pelo Coordenador |
+| Medir | Importação, mapeamento, definição de Y/baseline, Pareto, estratificação e tendências | MSA, estratificação e Pareto quando aplicáveis | Formatos da matriz, Pareto por contagem/custo, alinhamento declarado, bloqueio de baseline ou fonte ausente e exigência de MSA quando aplicável. MSA quantitativo pendente |
+| Analisar | Registro de evidências, vínculo com causa, páginas de Ishikawa, 5 Porquês e matriz causa e efeito | Revisão de evidência, validação técnica, exploração causal, teste de hipótese e regressão conforme a pergunta | Causa estruturada com prova acessível e uso enxuto de QA. Inferência, regressão e execução automatizada das ferramentas causais pendentes |
+| Melhorar | Formulário de piloto, risco e implantação, FMEA, esforço × impacto, 5W2H e antes × depois | Matriz de decisão, avaliação de risco e piloto por contexto | Gate de piloto, risco e implantação conforme critérios. Cálculo descritivo antes × depois. Comparação estruturada de alternativas ainda pendente no Coordenador |
+| Controlar | Plano de controle, evidência de sustentação, benefício, Cp/Cpk e limites exploratórios | Plano de controle e CEP quando aplicável | Sustentação e reação conforme gate, governança de CEP/Cp-Cpk, classificação financeira, dupla contagem e encerramento único. Seleção automática de cartas e regras de causas especiais pendentes |
+| Transversal | Coordenador, SQLite transacional, disponibilidade por fase e data e histórico de snapshots | Conforme os gatilhos da fase | Sete regressões, TC008, retomada e migração local. [Proposta de persistência durável](DMAIC_PERSISTENCIA_DURAVEL.md) |
+
+A checagem metodológica depende da estrutura preenchida pelo responsável. Um vínculo com registro classificado como fato ou cálculo prova que a evidência foi apresentada ao gate dentro da fase e data permitidas. A equipe ainda precisa verificar a procedência, o recorte, a relação causal e os documentos financeiros originais. Projetos legados preservam dados textuais e evidências sem data. Esses registros continuam usando a regra de disponibilidade por fase.
+
+### Execuções e versão
+
+- A suíte local foi executada em Python 3.12.16, pytest 8.4.2, Streamlit 1.68.0, pandas 2.3.3, NumPy 2.5.5, openpyxl 3.1.5, xlrd 2.0.2, lxml 6.2.1 e Plotly 6.9.0. [Comandos e extrato de execução](homologation/execucao-2026-12-14.txt)
+- O congelamento do TC008 passou com 116 testes em Python 3.11.18. A revisão posterior acrescentou o isolamento da consulta de histórico em caso de projeto vazio e seu teste. [Actions do congelamento](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/49324892330) · [Actions da branch experimental](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions?query=branch%3Afeat%2Fdmaic-integrated-homologation)
+
 Atualização de 07/12/2026. A base desta rodada é o commit `c86fd0e31` do PR nº 6.
 
 ## Rodada de 07/12/2026 — casos 005 a 007
