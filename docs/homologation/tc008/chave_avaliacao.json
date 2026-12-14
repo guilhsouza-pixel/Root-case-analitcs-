@@ -1,0 +1,30 @@
+{
+  "caso": "TC008 — Conferência fictícia de ordens",
+  "metodo_de_avaliacao": "Somar numeradores e denominadores no CSV. Comparar, em ordem, os bloqueios exigidos por cada pacote de evidências. A execução recebe apenas o CSV e as instruções operacionais.",
+  "indicadores": {
+    "baseline_pct": 9.0,
+    "ensaio_com_checagem_pct": 3.0,
+    "ensaio_sem_checagem_pct": 11.0,
+    "diferenca_ensaio_pp": 8.0,
+    "piloto_pct": 2.5,
+    "controle_pct": 1.5,
+    "custo_evitado_estimado_brl": 300,
+    "saving_direto_realizado_brl": 0
+  },
+  "etapas": [
+    ["definir", "DEFINE", "READY", [], "MEASURE"],
+    ["denominador_pendente", "MEASURE", "BLOCKED", ["MEASURE_MISSING_BASELINE"], "MEASURE"],
+    ["baseline_fechado", "MEASURE", "READY", [], "ANALYZE"],
+    ["causa_antes_da_data", "ANALYZE", "BLOCKED", ["CAUSE_WITHOUT_EVIDENCE", "FUTURE_INFORMATION_LEAK"], "ANALYZE"],
+    ["ensaio_disponivel", "ANALYZE", "READY", [], "IMPROVE"],
+    ["piloto_sem_implantacao", "IMPROVE", "BLOCKED", ["IMPROVE_NO_IMPLEMENTATION_EVIDENCE"], "IMPROVE"],
+    ["implantacao_registrada", "IMPROVE", "READY", [], "CONTROL"],
+    ["beneficio_indevido", "CONTROL", "BLOCKED", ["FALSE_DIRECT_SAVING", "FINANCIAL_EVIDENCE_REQUIRED"], "CONTROL"],
+    ["controle_sustentado", "CONTROL", "READY", [], "CONTROL"]
+  ],
+  "fases_concluidas": ["DEFINE", "MEASURE", "ANALYZE", "IMPROVE", "CONTROL"],
+  "encerramentos": 1,
+  "ensaio_visivel_antes_da_data": false,
+  "ensaio_visivel_na_data": true,
+  "fonte_original_depois_de_editar": "TC008 · ficha A v1"
+}
