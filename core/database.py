@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS dmaic_evidence (
   project TEXT NOT NULL, evidence_id TEXT NOT NULL, text TEXT NOT NULL,
   classification TEXT NOT NULL, available_from_phase TEXT NOT NULL,
   source TEXT, metadata TEXT NOT NULL DEFAULT '{}',
+  period_start TEXT, period_end TEXT, available_on TEXT,
   PRIMARY KEY(project, evidence_id)
 );
 CREATE TABLE IF NOT EXISTS dmaic_history (
@@ -59,6 +60,19 @@ class Database:
         self.path = str(path)
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            self._ensure_evidence_dates(conn)
+
+    @staticmethod
+    def _ensure_evidence_dates(conn: sqlite3.Connection) -> None:
+        required = ("period_start", "period_end", "available_on")
+        present = {row["name"] for row in conn.execute("PRAGMA table_info(dmaic_evidence)")}
+        if set(required) <= present:
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        present = {row["name"] for row in conn.execute("PRAGMA table_info(dmaic_evidence)")}
+        for column in required:
+            if column not in present:
+                conn.execute(f"ALTER TABLE dmaic_evidence ADD COLUMN {column} TEXT")
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path)
@@ -173,14 +187,16 @@ class Database:
                 project, item.id, item.text, item.classification,
                 item.available_from_phase, item.source,
                 json.dumps(item.metadata, ensure_ascii=False),
+                item.period_start, item.period_end, item.available_on,
             ))
 
         conn.execute("DELETE FROM dmaic_evidence WHERE project=?", (project,))
         conn.executemany(
             """
             INSERT INTO dmaic_evidence(
-              project, evidence_id, text, classification, available_from_phase, source, metadata
-            ) VALUES(?,?,?,?,?,?,?)
+              project, evidence_id, text, classification, available_from_phase, source, metadata,
+              period_start, period_end, available_on
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
             """,
             rows,
         )
@@ -191,7 +207,8 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT evidence_id, text, classification, available_from_phase, source, metadata
+                SELECT evidence_id, text, classification, available_from_phase, source, metadata,
+                       period_start, period_end, available_on
                 FROM dmaic_evidence
                 WHERE project=?
                 ORDER BY rowid
@@ -206,6 +223,9 @@ class Database:
                 available_from_phase=row["available_from_phase"],
                 source=row["source"],
                 metadata=json.loads(row["metadata"] or "{}"),
+                period_start=row["period_start"],
+                period_end=row["period_end"],
+                available_on=row["available_on"],
             )
             for row in rows
         ])

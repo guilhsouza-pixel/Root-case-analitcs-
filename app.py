@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from core.analytics import (
 from core.database import Database
 from core.dmaic_coordinator import DMAICCoordinator
 from core.dmaic_state import PHASES, ProjectState
-from core.evidence_registry import EvidenceItem
+from core.evidence_registry import EvidenceItem, evidence_today
 from core.importer import ImportErrorDetail, list_sheets, load_uploaded
 from core.report import build_pdf
 from core.schema import CANONICAL_FIELDS, suggest_mapping
@@ -540,6 +541,95 @@ def render_report(df: pd.DataFrame, project: str, filters: list[str]) -> None:
 
 
 
+def coordinator_evidence_link(label: str, options: list[str], entry: dict, key: str) -> str | None:
+    current = entry.get("evidence_id")
+    if current and current not in options:
+        choices = [None, False, *options]
+        formats = {None: "Vínculo indisponível", False: "Remover vínculo indisponível"}
+        selected = st.selectbox(label, choices, format_func=lambda x: formats.get(x, x), key=key)
+        if selected is None:
+            return current
+        return None if selected is False else selected
+    choices = [None, *options]
+    return st.selectbox(
+        label, choices, index=choices.index(current), key=key,
+        format_func=lambda x: x or "Sem vínculo",
+    )
+
+
+def coordinator_causes(entries: list[dict], options: list[str], prefix: str) -> list[dict]:
+    causes = []
+    for index, entry in enumerate([*entries, {}]):
+        key = f"{prefix}_cause_{index}"
+        number = index + 1
+        description = st.text_input(f"Causa {number}", value=entry.get("description", ""), key=key)
+        status = entry.get("status") or "HIPÓTESE"
+        states = list(dict.fromkeys(["HIPÓTESE", "VALIDADA", "DESCARTADA", status]))
+        selected_status = st.selectbox(
+            f"Status da causa {number}", states, index=states.index(status), key=f"{key}_status",
+        )
+        evidence_id = coordinator_evidence_link(
+            f"Evidência da causa {number}", options, entry, f"{key}_evidence",
+        )
+        if entry and st.checkbox(f"Remover causa {number}", key=f"{key}_remove"):
+            continue
+        if entry or description.strip() or selected_status != "HIPÓTESE" or evidence_id:
+            causes.append({
+                **entry, "description": description.strip(), "status": selected_status,
+                "evidence_id": evidence_id,
+            })
+    return causes
+
+
+def coordinator_benefits(entries: list[dict], options: list[str], prefix: str) -> list[dict]:
+    benefits = []
+    types = ["", "Saving direto", "Cost avoidance", "CAPEX evitado",
+             "Produtividade teórica", "Benefício ambiental", "Outro"]
+    for index, entry in enumerate([*entries, {}]):
+        key = f"{prefix}_benefit_{index}"
+        number = index + 1
+        benefit_type = entry.get("type") or ""
+        choices = list(dict.fromkeys([*types, benefit_type]))
+        selected_type = st.selectbox(
+            f"Tipo do benefício {number}", choices, index=choices.index(benefit_type),
+            format_func=lambda x: x or "Selecione o tipo", key=key,
+        )
+        status = entry.get("status") or "POTENCIAL"
+        states = list(dict.fromkeys([
+            "POTENCIAL", "ESTIMADO", "VALIDADO", "REALIZADO", "APROVADO FINANCEIRAMENTE", status,
+        ]))
+        selected_status = st.selectbox(
+            f"Status do benefício {number}", states, index=states.index(status), key=f"{key}_status",
+        )
+        amount = st.number_input(
+            f"Valor do benefício {number} (R$)", value=entry.get("amount"), key=f"{key}_amount",
+        )
+        saving = st.checkbox(
+            f"Declarar benefício {number} como saving direto",
+            value=entry.get("direct_saving", False), key=f"{key}_direct",
+        )
+        recurring = st.checkbox(
+            f"Benefício {number} recorrente", value=entry.get("recurring", False), key=f"{key}_recurrence",
+        )
+        group = st.text_input(
+            f"Referência de dupla contagem do benefício {number}",
+            value=entry.get("double_count_group", ""), key=f"{key}_group",
+        ).strip()
+        evidence_id = coordinator_evidence_link(
+            f"Evidência financeira do benefício {number}", options, entry, f"{key}_evidence",
+        )
+        if entry and st.checkbox(f"Remover benefício {number}", key=f"{key}_remove"):
+            continue
+        filled = selected_type or selected_status != "POTENCIAL" or amount is not None
+        if entry or filled or saving or recurring or group or evidence_id:
+            benefits.append({
+                **entry, "type": selected_type, "status": selected_status, "amount": amount,
+                "direct_saving": saving, "recurring": recurring, "double_count_group": group,
+                "evidence_id": evidence_id,
+            })
+    return benefits
+
+
 def render_dmaic_coordinator(project: str) -> None:
     st.header("Coordenador DMAIC — beta")
     st.caption("O Coordenador avalia a fase, libera apenas evidências permitidas, recomenda ferramentas pelo contexto e bloqueia avanço quando existe falha crítica.")
@@ -550,7 +640,11 @@ def render_dmaic_coordinator(project: str) -> None:
     payload = state.payload()
     result_key = f"coordinator_result_{project}"
     control_completed = phase == "CONTROL" and phase in state.completed_phases
-    visible_evidence = evidence.visible(phase)
+    as_of = evidence_today()
+    visible_evidence = evidence.visible(phase, as_of)
+    visible_by_id = {item.id: item for item in visible_evidence}
+    proof_options = [item.id for item in visible_evidence if item.classification.upper().strip() in {"FATO", "CÁLCULO"}]
+    form_prefix = f"coordinator_{project}_{phase}"
 
     a, b, c = st.columns(3)
     a.metric("Fase atual", phase)
@@ -560,7 +654,7 @@ def render_dmaic_coordinator(project: str) -> None:
         st.success("Encerramento DMAIC registrado.")
 
     with st.expander("1. Dados estruturados da fase", expanded=True):
-        with st.form(f"coordinator_phase_{phase}"):
+        with st.form(f"{form_prefix}_data"):
             values = {}
             if phase == "DEFINE":
                 values["problem_statement"] = st.text_area("Problema / oportunidade", value=str(payload.get("problem_statement", "")))
@@ -610,16 +704,40 @@ def render_dmaic_coordinator(project: str) -> None:
                 values["control_chart_claimed"] = st.checkbox("Usar CEP como evidência de estabilidade", value=bool(payload.get("control_chart_claimed", False)))
                 values["control_chart_method"] = st.text_input("Tipo/método da carta de controle", value=str(payload.get("control_chart_method", "")))
 
+            if phase in {"DEFINE", "MEASURE"}:
+                role = payload.get("primary_indicator_role") or ""
+                roles = list(dict.fromkeys(["", "y", "driver", role]))
+                role_labels = {"": "A confirmar", "y": "Resultado (Y)", "driver": "Variável de processo (X)"}
+                values["primary_indicator_role"] = st.selectbox(
+                    "Papel do indicador primário", roles, index=roles.index(role),
+                    format_func=lambda x: role_labels.get(x, x),
+                )
+            if phase == "MEASURE":
+                alignment = [None, True, False]
+                labels = {None: "A confirmar", True: "Mesmo indicador", False: "Indicador diferente"}
+                values["baseline_aligned_to_primary_indicator"] = st.selectbox(
+                    "Alinhamento do baseline com o indicador Y", alignment,
+                    index=alignment.index(payload.get("baseline_aligned_to_primary_indicator")),
+                    format_func=lambda x: labels[x],
+                )
+            if phase == "ANALYZE":
+                values["causes"] = coordinator_causes(payload.get("causes", []), proof_options, form_prefix)
+            if phase == "CONTROL":
+                values["benefits"] = coordinator_benefits(payload.get("benefits", []), proof_options, form_prefix)
+
             decision_options = [
                 item.id for item in visible_evidence if item.classification.upper().strip() != "A CONFIRMAR"
             ]
+            existing_links = payload.get("decision_evidence_ids", [])
+            unavailable_links = [item_id for item_id in existing_links if item_id not in decision_options]
             values["decision_evidence_ids"] = st.multiselect(
                 "Evidências que sustentam a decisão",
                 decision_options,
-                default=[item_id for item_id in payload.get("decision_evidence_ids", [])
-                         if item_id in decision_options],
+                default=[item_id for item_id in existing_links if item_id in decision_options],
                 key=f"decision_evidence_{project}_{phase}",
             )
+            if unavailable_links and not st.checkbox("Remover vínculos indisponíveis da decisão"):
+                values["decision_evidence_ids"].extend(unavailable_links)
             if st.form_submit_button("Salvar dados da fase", type="primary"):
                 state.update_payload(values)
                 db.save_project_state(state)
@@ -628,29 +746,59 @@ def render_dmaic_coordinator(project: str) -> None:
                 st.rerun()
 
     with st.expander("2. Registro de evidências", expanded=False):
-        evidence_form_revision_key = "coordinator_evidence_form_revision"
+        edit_id = st.selectbox(
+            "Evidência a editar", [None, *visible_by_id], key=f"{form_prefix}_edit",
+            format_func=lambda x: x or "Nova evidência",
+        )
+        current = visible_by_id.get(edit_id)
+        evidence_form_revision_key = f"{form_prefix}_evidence_revision"
         evidence_form_revision = st.session_state.get(evidence_form_revision_key, 0)
-        with st.form(f"coordinator_evidence_{project}_{phase}_{evidence_form_revision}"):
+        with st.form(f"{form_prefix}_evidence_{edit_id}_{evidence_form_revision}"):
             e1, e2 = st.columns(2)
-            evidence_id = e1.text_input("ID da evidência", placeholder="E1")
-            classification = e2.selectbox("Classificação", ["FATO", "CÁLCULO", "ESTIMATIVA", "HIPÓTESE", "RECOMENDAÇÃO", "A CONFIRMAR"])
-            text_value = st.text_area("Descrição da evidência")
+            evidence_id = e1.text_input(
+                "ID da evidência", value=current.id if current else "", placeholder="E1", disabled=current is not None,
+            )
+            classes = ["FATO", "CÁLCULO", "ESTIMATIVA", "HIPÓTESE", "RECOMENDAÇÃO", "A CONFIRMAR"]
+            selected_class = current.classification if current else classes[0]
+            if selected_class not in classes:
+                classes.append(selected_class)
+            classification = e2.selectbox("Classificação", classes, index=classes.index(selected_class))
+            text_value = st.text_area("Descrição da evidência", value=current.text if current else "")
             e3, e4 = st.columns(2)
-            available_phase = e3.selectbox("Liberar a partir da fase", list(PHASES), index=list(PHASES).index(phase))
-            source = e4.text_input("Fonte / referência")
-            if st.form_submit_button("Adicionar / atualizar evidência") and evidence_id.strip() and text_value.strip():
-                evidence.upsert(EvidenceItem(
-                    id=evidence_id.strip(),
-                    text=text_value.strip(),
-                    classification=classification,
-                    available_from_phase=available_phase,
-                    source=source.strip() or None,
-                ))
-                db.save_evidence_registry(project, evidence)
-                st.session_state.pop(result_key, None)
-                st.session_state[evidence_form_revision_key] = evidence_form_revision + 1
-                st.success("Evidência salva.")
-                st.rerun()
+            available_phase = e3.selectbox(
+                "Liberar a partir da fase", list(PHASES),
+                index=PHASES.index(current.available_from_phase if current else phase),
+            )
+            source = e4.text_input("Fonte / referência", value=(current.source or "") if current else "")
+            date_widgets = st.columns(3)
+            dates = {}
+            for column, (name, label) in zip(date_widgets, [
+                ("period_start", "Início do período"), ("period_end", "Fim do período"),
+                ("available_on", "Disponível em"),
+            ]):
+                saved_date = getattr(current, name, None)
+                selected_date = column.date_input(label, value=date.fromisoformat(saved_date) if saved_date else None)
+                dates[name] = selected_date.isoformat() if selected_date else None
+            if st.form_submit_button("Adicionar / atualizar evidência"):
+                try:
+                    if not evidence_id.strip() or not text_value.strip():
+                        raise ValueError("Informe o ID e a descrição da evidência.")
+                    item = EvidenceItem(
+                        id=evidence_id.strip(), text=text_value.strip(), classification=classification,
+                        available_from_phase=available_phase, source=source.strip() or None,
+                        metadata=current.metadata if current else {}, **dates,
+                    )
+                    if current:
+                        evidence.upsert(item)
+                    else:
+                        evidence.add(item)
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    db.save_evidence_registry(project, evidence)
+                    st.session_state.pop(result_key, None)
+                    st.session_state[evidence_form_revision_key] = evidence_form_revision + 1
+                    st.rerun()
 
         if visible_evidence:
             evidence_frame = pd.DataFrame([{
@@ -659,10 +807,13 @@ def render_dmaic_coordinator(project: str) -> None:
                 "Liberar em": item.available_from_phase,
                 "Descrição": item.text,
                 "Fonte": item.source or "",
+                "Início do período": item.period_start or "",
+                "Fim do período": item.period_end or "",
+                "Disponível em": item.available_on or "",
             } for item in visible_evidence])
             st.dataframe(evidence_frame, use_container_width=True, hide_index=True)
 
-    coordinator = DMAICCoordinator(state, evidence, store=db)
+    coordinator = DMAICCoordinator(state, evidence, store=db, as_of=as_of)
     last_result = st.session_state.get(result_key)
     if last_result is not None and last_result.phase != state.phase:
         last_result = None
@@ -707,6 +858,21 @@ def render_dmaic_coordinator(project: str) -> None:
             st.caption(f"Próxima fase possível: {last_result.next_phase}")
         elif phase == "CONTROL" and not last_result.blocked and not control_completed:
             st.caption("Control atende ao gate atual; o projeto pode seguir para encerramento/validação aplicável.")
+
+
+    with st.expander("Histórico de decisões"):
+        history = db.dataframe("dmaic_history", project)
+        gates = history[history.event == "gate_evaluated"].set_index("id")
+        if gates.empty:
+            st.caption("Nenhuma avaliação registrada.")
+        else:
+            selected = st.selectbox(
+                "Avaliação registrada", gates.index.tolist(),
+                format_func=lambda item: f"#{item} · {gates.loc[item, 'phase']} · {gates.loc[item, 'created_at']} UTC",
+                key=f"{form_prefix}_history",
+            )
+            details = json.loads(gates.loc[selected, "details"])
+            st.json(details, expanded=False)
 
 
 PAGES = ["Importação", "Visão executiva", "Ocorrências", "Pareto", "Estratificação", "Tendências", "Capabilidade", "Ishikawa — 6M", "5 Porquês", "Matriz causa e efeito", "FMEA", "Plano 5W2H", "DMAIC", "Coordenador DMAIC", "Antes × depois", "Esforço × impacto", "Relatório"]

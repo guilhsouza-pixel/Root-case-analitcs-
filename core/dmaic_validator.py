@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Iterable
 
 from core.schema import normalize
@@ -60,6 +61,12 @@ def validate_benefit(benefit: dict) -> list[GateFinding]:
     if status in {"REALIZADO", "APROVADO FINANCEIRAMENTE"} and not _has_value(benefit.get("evidence") or None):
         findings.append(GateFinding("FINANCIAL_EVIDENCE_REQUIRED", "BLOCKER", "Benefício realizado/aprovado exige evidência de realização ou validação financeira."))
     benefit_type = normalize(benefit.get("type"))
+    if "amount" in benefit and (benefit.get("direct_saving") or status in {"REALIZADO", "APROVADO FINANCEIRAMENTE"}):
+        if not benefit_type:
+            findings.append(GateFinding("FINANCIAL_TYPE_REQUIRED", "BLOCKER", "Informe o tipo de benefício declarado."))
+        amount = benefit.get("amount")
+        if type(amount) not in (int, float) or not isfinite(amount) or amount <= 0:
+            findings.append(GateFinding("FINANCIAL_AMOUNT_REQUIRED", "BLOCKER", "Informe o valor positivo do benefício declarado."))
     avoided_capex = benefit_type in {
         "capex evitado", "investimento de implantacao evitado",
         "investimento de implantacao evitado capex", "capex avoidance",
@@ -195,7 +202,7 @@ def validate_phase(phase: str, payload: dict) -> GateResult:
         findings.extend(validate_cause(cause, phase))
 
     if payload.get("uses_future_result"):
-        findings.append(GateFinding("FUTURE_INFORMATION_LEAK", "BLOCKER", "A avaliação usa resultado que só estaria disponível em fase posterior."))
+        findings.append(GateFinding("FUTURE_INFORMATION_LEAK", "BLOCKER", "A avaliação usa evidência indisponível na fase ou na data de corte."))
 
     if phase in {"DEFINE", "MEASURE", "ANALYZE"} and (
         payload.get("solution_committed") is True or _has_value(payload.get("selected_improvement"))

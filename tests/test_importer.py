@@ -159,3 +159,41 @@ def test_import_keeps_actionable_error_messages(uploaded, message):
 def test_normalized_headers_do_not_collide_with_preexisting_suffix():
     raw = b"<table><tr><th>A</th><th>A</th><th>A_2</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>"
     assert load_uploaded(Uploaded("exportacao.xls", raw)).columns.is_unique
+
+
+@pytest.mark.parametrize("kind", ["spreadsheetml", "xlsx_disfarçado", "html_disfarçado"])
+def test_real_upload_mapping_and_coordinator_entry_point(kind, tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from core.database import Database
+
+    database = Database(tmp_path / "upload.sqlite")
+    monkeypatch.setattr("core.database.Database", lambda _: database)
+    if kind == "spreadsheetml":
+        raw = SPREADSHEETML.encode("utf-8")
+    elif kind == "xlsx_disfarçado":
+        raw = make_xlsx()
+    else:
+        raw = b"<table><tr><th>Fornecedor</th></tr><tr><td>Ficticio A</td></tr></table>"
+
+    app = AppTest.from_file(Path(__file__).parents[1] / "app.py", default_timeout=20).run()
+    uploader = app.get("file_uploader")[0]
+    if hasattr(uploader, "upload"):
+        uploader.upload("exportacao.xls", raw).run()
+    else:
+        monkeypatch.setattr("streamlit.file_uploader", lambda *args, **kwargs: Uploaded("exportacao.xls", raw))
+        app.run()
+    assert not app.exception
+    assert not app.error
+    assert any("Arquivo lido" in item.value for item in app.success)
+    next(button for button in app.button if button.label == "Aplicar e analisar").click().run()
+    assert not app.exception
+    output = app.session_state["data"]
+    assert "fornecedor" in output.columns
+    if kind == "spreadsheetml":
+        assert output["quantidade"].sum() == 32
+    app.sidebar.radio[0].set_value("Coordenador DMAIC").run()
+    next(button for button in app.button if button.label == "Avaliar gate").click().run()
+    assert not app.exception
+    assert any(heading.value == "Gate: Bloqueado" for heading in app.subheader)
+    assert app.session_state["data"].equals(output)

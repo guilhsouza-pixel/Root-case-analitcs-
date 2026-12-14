@@ -225,3 +225,134 @@ def test_ui_saves_decision_links_and_offers_only_released_evidence(isolated_data
     assert details["visible_evidence"][0]["source"] == "Registro v1"
     assert details["pending_evidence_ids"] == ["D2"]
     assert details["hidden_evidence_count"] == 1
+
+
+def _open_coordinator(project):
+    app = AppTest.from_file(APP_PATH, default_timeout=20).run()
+    app.sidebar.text_input[0].set_value(project)
+    app.sidebar.radio[0].set_value("Coordenador DMAIC").run()
+    _assert_no_exceptions(app)
+    return app
+
+
+def _element(app, kind, label):
+    return next(item for item in getattr(app, kind) if item.label == label)
+
+
+def _save_and_evaluate(app):
+    _element(app, "button", "Salvar dados da fase").click().run()
+    _element(app, "button", "Avaliar gate").click().run()
+    _assert_no_exceptions(app)
+
+
+def test_ui_structured_primary_indicator_and_baseline(isolated_database):
+    state = ProjectState("Indicador e baseline", phase="MEASURE")
+    state.update_payload({
+        "primary_indicator": "Taxa de falhas", "measurement_definition": "Falhas por item",
+        "data_source": "Registro fictício", "baseline": "8%",
+    })
+    isolated_database.save_project_state(state)
+    app = _open_coordinator(state.project)
+    _element(app, "selectbox", "Papel do indicador primário").set_value("driver")
+    _element(app, "selectbox", "Alinhamento do baseline com o indicador Y").set_value(False)
+    _save_and_evaluate(app)
+    assert any("PRIMARY_INDICATOR_IS_DRIVER" in item.value for item in app.markdown)
+    assert any("BASELINE_INDICATOR_MISMATCH" in item.value for item in app.markdown)
+
+    _element(app, "selectbox", "Papel do indicador primário").set_value("y")
+    _element(app, "selectbox", "Alinhamento do baseline com o indicador Y").set_value(True)
+    _save_and_evaluate(app)
+    assert any(item.value == "Gate: Pronto" for item in app.subheader)
+    data = isolated_database.load_project_state(state.project).payload()
+    assert data["primary_indicator_role"] == "y"
+    assert data["baseline_aligned_to_primary_indicator"] is True
+
+
+def test_ui_structured_cause_requires_proof(isolated_database):
+    state = ProjectState("Causa verificável", phase="ANALYZE")
+    state.update_payload({"analysis_question": "O ajuste reduz o defeito?", "evidence": "Ensaio fictício"})
+    isolated_database.save_project_state(state)
+    isolated_database.save_evidence_registry(state.project, EvidenceRegistry([
+        EvidenceItem("A1", "Resultado medido", "FATO", "ANALYZE"),
+        EvidenceItem("A2", "Estimativa de impacto", "ESTIMATIVA", "ANALYZE"),
+        EvidenceItem("I1", "Resultado posterior", "FATO", "IMPROVE"),
+    ]))
+    app = _open_coordinator(state.project)
+    _element(app, "text_input", "Causa 1").set_value("Ajuste divergente")
+    _element(app, "selectbox", "Status da causa 1").set_value("VALIDADA")
+    assert _element(app, "selectbox", "Evidência da causa 1").options == ["Sem vínculo", "A1"]
+    _save_and_evaluate(app)
+    assert any("CAUSE_WITHOUT_EVIDENCE" in item.value for item in app.markdown)
+    _element(app, "selectbox", "Evidência da causa 1").set_value("A1")
+    _save_and_evaluate(app)
+    assert any(item.value == "Gate: Pronto" for item in app.subheader)
+    latest = json.loads(isolated_database.dataframe("dmaic_history", state.project).iloc[0].details)
+    assert latest["evidence_links"] == [{
+        "target": "causes", "index": 0, "evidence_id": "A1",
+        "claim": {"description": "Ajuste divergente", "status": "VALIDADA"},
+    }]
+
+
+def test_ui_finance_keeps_avoidance_separate_and_requires_proof(isolated_database):
+    state = ProjectState("Benefício controlado", phase="CONTROL")
+    state.update_payload({
+        "control_indicator": "Falhas", "owner": "Qualidade",
+        "frequency": "Semanal", "reaction_plan": "Revisar amostra",
+    })
+    isolated_database.save_project_state(state)
+    isolated_database.save_evidence_registry(state.project, EvidenceRegistry([
+        EvidenceItem("C1", "Registro aprovado de faturamento fictício", "FATO", "CONTROL"),
+    ]))
+    app = _open_coordinator(state.project)
+    _element(app, "selectbox", "Tipo do benefício 1").set_value("CAPEX evitado")
+    _element(app, "selectbox", "Status do benefício 1").set_value("APROVADO FINANCEIRAMENTE")
+    _element(app, "number_input", "Valor do benefício 1 (R$)").set_value(125)
+    _element(app, "checkbox", "Declarar benefício 1 como saving direto").check()
+    _element(app, "checkbox", "Benefício 1 recorrente").check()
+    _save_and_evaluate(app)
+    assert any("FALSE_DIRECT_SAVING" in item.value for item in app.markdown)
+    assert any("FINANCIAL_EVIDENCE_REQUIRED" in item.value for item in app.markdown)
+    assert any("RECURRING_CAPEX_AVOIDANCE" in item.value for item in app.markdown)
+
+    _element(app, "checkbox", "Declarar benefício 1 como saving direto").uncheck()
+    _element(app, "checkbox", "Benefício 1 recorrente").uncheck()
+    _element(app, "selectbox", "Evidência financeira do benefício 1").set_value("C1")
+    _save_and_evaluate(app)
+    assert any(item.value == "Gate: Pronto" for item in app.subheader)
+    saved = isolated_database.load_project_state(state.project).payload()["benefits"][0]
+    assert saved["amount"] == 125
+    assert saved["evidence_id"] == "C1"
+    assert not saved["direct_saving"]
+
+
+def test_ui_evidence_date_editor_and_original_history(isolated_database, monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr("core.evidence_registry.evidence_today", lambda: date(2026, 12, 14))
+    project = "Evidência com período"
+    app = _open_coordinator(project)
+    _element(app, "text_input", "ID da evidência").set_value("D23")
+    _element(app, "text_area", "Descrição da evidência").set_value("Registro original")
+    _element(app, "text_input", "Fonte / referência").set_value("Ficha v1")
+    _element(app, "date_input", "Início do período").set_value(date(2026, 12, 1))
+    _element(app, "date_input", "Fim do período").set_value(date(2026, 12, 10))
+    _element(app, "date_input", "Disponível em").set_value(date(2026, 12, 12))
+    _element(app, "button", "Adicionar / atualizar evidência").click().run()
+    _element(app, "multiselect", "Evidências que sustentam a decisão").set_value(["D23"])
+    _save_and_evaluate(app)
+
+    _element(app, "selectbox", "Evidência a editar").set_value("D23").run()
+    assert _element(app, "date_input", "Disponível em").value == date(2026, 12, 12)
+    _element(app, "text_input", "Fonte / referência").set_value("Ficha v2")
+    _element(app, "button", "Adicionar / atualizar evidência").click().run()
+    _element(app, "button", "Avaliar gate").click().run()
+    _assert_no_exceptions(app)
+
+    latest, original = map(json.loads, isolated_database.dataframe("dmaic_history", project).details)
+    assert original["visible_evidence"][0]["source"] == "Ficha v1"
+    assert original["visible_evidence"][0]["period_start"] == "2026-12-01"
+    assert original["visible_evidence"][0]["period_end"] == "2026-12-10"
+    assert original["visible_evidence"][0]["available_on"] == "2026-12-12"
+    assert original["decision_evidence_ids"] == ["D23"]
+    assert latest["visible_evidence"][0]["source"] == "Ficha v2"
+    assert _element(app, "selectbox", "Avaliação registrada").options
