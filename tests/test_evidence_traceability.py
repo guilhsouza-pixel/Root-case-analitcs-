@@ -93,3 +93,11 @@ def test_estimate_cannot_satisfy_linked_cause_or_realized_saving():
 def test_rejects_inverted_evidence_period():
     with pytest.raises(ValueError, match="início do período"):
         EvidenceItem("A1", "Registro", "FATO", period_start="2026-01-02", period_end="2026-01-01")
+
+
+def test_history_query_keeps_blank_scope_separate(tmp_path):
+    store = Database(tmp_path / "escopo.sqlite")
+    store.append_coordinator_history("Projeto A", "DEFINE", "gate_evaluated", {"status": "READY"})
+    assert store.dataframe("dmaic_history", "").empty
+    assert len(store.dataframe("dmaic_history", "Projeto A")) == 1
+    assert len(store.dataframe("dmaic_history")) == 1

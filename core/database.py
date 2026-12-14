@@ -99,7 +99,7 @@ class Database:
             order_by = "id DESC"
 
         with self.connect() as conn:
-            if project and table != "mappings":
+            if project is not None and table != "mappings":
                 return pd.read_sql_query(
                     f"SELECT * FROM {table} WHERE project = ? ORDER BY {order_by}",
                     conn,
