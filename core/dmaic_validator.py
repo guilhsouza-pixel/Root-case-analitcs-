@@ -144,7 +144,9 @@ def validate_baseline_alignment(payload: dict) -> list[GateFinding]:
 def validate_statistical_governance(payload: dict) -> list[GateFinding]:
     findings: list[GateFinding] = []
     if payload.get("capability_claimed"):
-        if not payload.get("process_stability_checked"):
+        if (payload.get("process_stability_checked") is not True
+                or payload.get("process_stable", True) is not True
+                or payload.get("control_chart_signals")):
             findings.append(GateFinding(
                 "CAPABILITY_WITHOUT_STABILITY",
                 "BLOCKER",

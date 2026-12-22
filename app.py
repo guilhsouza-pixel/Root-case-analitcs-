@@ -15,13 +15,13 @@ import streamlit as st
 from core.analytics import (
     automatic_insights,
     before_after,
-    capability,
     coerce_data,
     control_limits,
     pareto_chart,
     pareto_frame,
     trend_frame,
 )
+from core.cep_ui import profile, render_cep
 from core.database import Database
 from core.dmaic_coordinator import DMAICCoordinator
 from core.dmaic_state import PHASES, ProjectState
@@ -243,6 +243,9 @@ def render_capability(df: pd.DataFrame) -> None:
         return
     metric = st.selectbox("Variável", numeric, format_func=lambda x: CANONICAL_FIELDS.get(x, x))
     clean = df[metric].dropna()
+    if clean.empty or not np.isfinite(clean).all():
+        st.warning("Variável sem valores finitos suficientes. Revise os dados.")
+        return
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Média", f"{clean.mean():.2f}")
     c2.metric("Mediana", f"{clean.median():.2f}")
@@ -257,17 +260,9 @@ def render_capability(df: pd.DataFrame) -> None:
     chart.add_hline(y=lcl, line_dash="dash", line_color="#C62828", annotation_text="LIC")
     chart.update_layout(title="Carta de controle exploratória")
     b.plotly_chart(chart, use_container_width=True)
-    st.caption("Os limites de controle são estimados pelos dados e não substituem limites de especificação.")
-    st.subheader("Cp e Cpk")
-    x, y = st.columns(2)
-    lsl = x.number_input("Limite inferior de especificação", value=float(clean.min()))
-    usl = y.number_input("Limite superior de especificação", value=float(clean.max()))
-    cp, cpk = capability(clean, lsl, usl)
-    if cp is None:
-        st.warning("Dados ou limites insuficientes para calcular Cp e Cpk.")
-    else:
-        x.metric("Cp", f"{cp:.3f}")
-        y.metric("Cpk", f"{cpk:.3f}")
+    st.caption("Gráfico exploratório na ordem do arquivo com média ± 3 desvios amostrais. "
+               "Use o painel abaixo para a análise formal de I-MR ou p.")
+    render_cep(df, numeric, metric, st.session_state.project)
 
 
 ISHIKAWA_CATEGORIES = ["Mão de obra", "Método", "Máquina", "Material", "Medição", "Meio ambiente"]
@@ -702,6 +697,7 @@ def render_dmaic_coordinator(project: str) -> None:
                 values["result_claimed"] = st.checkbox("Resultado está sendo declarado como sustentado", value=bool(payload.get("result_claimed", False)))
                 values["sustainment_evidence"] = st.text_area("Evidência de sustentação", value=str(payload.get("sustainment_evidence", "")))
                 values["control_chart_claimed"] = st.checkbox("Usar CEP como evidência de estabilidade", value=bool(payload.get("control_chart_claimed", False)))
+                values["cep_context"] = profile(payload.get("cep_context"), form=True)
                 values["control_chart_method"] = st.text_input("Tipo/método da carta de controle", value=str(payload.get("control_chart_method", "")))
 
             if phase in {"DEFINE", "MEASURE"}:

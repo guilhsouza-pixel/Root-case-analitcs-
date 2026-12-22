@@ -26,6 +26,8 @@ CANONICAL_FIELDS = {
     "acao": "Ação",
     "prazo": "Prazo",
     "status": "Status",
+    "nao_conformes": "Unidades não conformes (CEP)",
+    "inspecionadas": "Unidades inspecionadas (CEP)",
 }
 
 ALIASES = {
@@ -51,6 +53,8 @@ ALIASES = {
     "acao": ["acao", "acao corretiva", "contramedida"],
     "prazo": ["prazo", "vencimento", "due date"],
     "status": ["status", "situacao"],
+    "nao_conformes": ["nao conformes", "unidades nao conformes"],
+    "inspecionadas": ["inspecionadas", "unidades inspecionadas"],
 }
 
 
@@ -68,6 +72,9 @@ def suggest_mapping(columns: list[object]) -> dict[str, str | None]:
         exact = next((col for col, norm in normalized.items() if norm in alias_set), None)
         if exact:
             mapping[field] = exact
+            continue
+        if field in ("nao_conformes", "inspecionadas"):
+            mapping[field] = None
             continue
         partial = next(
             (col for col, norm in normalized.items() if any(a in norm or norm in a for a in alias_set)),

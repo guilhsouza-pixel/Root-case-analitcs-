@@ -93,3 +93,21 @@ def test_rollback_and_stale_write(reopen, tmp_path):
     assert loaded.payload()["new"] and "lost" not in loaded.payload()
     assert items.all()[0].id == "E"
     assert events[:-1] == history
+
+
+def test_tc008_complete_history_survives_migration(reopen, tmp_path):
+    from pathlib import Path
+    from docs.homologation.tc008.executar import PROJECT, run
+
+    folder = Path(__file__).parents[1] / "docs/homologation/tc008"
+    src = tmp_path / "tc008.db"
+    output = run(folder / "observacoes.csv", src)
+    assert output == json.loads((folder / "primeiro_resultado.json").read_text(encoding="utf-8"))
+    source = Database(src)
+    snapshot, history = read_source(src, PROJECT)
+    assert reopen().migrate(src, PROJECT) == (len(snapshot["evidence"]), len(history))
+    loaded, registry, restored = reopen().restore(PROJECT)
+    assert restored == history
+    assert loaded == source.load_project_state(PROJECT)
+    assert registry.all() == source.load_evidence_registry(PROJECT).all()
+    assert sum(event["event"] == "dmaic_completed" for event in restored) == 1

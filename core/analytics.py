@@ -22,6 +22,9 @@ def coerce_data(df: pd.DataFrame) -> pd.DataFrame:
                 result[col] = pd.to_numeric(cleaned, errors="coerce")
             else:
                 result[col] = pd.to_numeric(result[col], errors="coerce")
+    for col in ("nao_conformes", "inspecionadas"):
+        if col in result:
+            result[col] = pd.to_numeric(result[col], errors="coerce")
     return result
 
 
@@ -78,12 +81,16 @@ def control_limits(series: pd.Series) -> tuple[float, float, float]:
     return mean, mean + 3 * std, mean - 3 * std
 
 
-def capability(series: pd.Series, lsl: float, usl: float) -> tuple[float | None, float | None]:
+def capability(series: pd.Series, lsl: float, usl: float, *, sigma: float | None = None) -> tuple[float | None, float | None]:
     clean = pd.to_numeric(series, errors="coerce").dropna()
-    if len(clean) < 2 or usl <= lsl:
+    # Calculation primitive. The CEP entry point verifies stability and specifications.
+    if len(clean) < 2 or len(clean) != len(series) or not np.isfinite(clean).all():
         return None, None
-    sigma = float(clean.std(ddof=1))
-    if sigma == 0:
+    if not np.isfinite([lsl, usl]).all() or usl <= lsl:
+        return None, None
+    if sigma is None:
+        sigma = float(clean.std(ddof=1))
+    if not np.isfinite(sigma) or sigma <= 0:
         return None, None
     mean = float(clean.mean())
     cp = (usl - lsl) / (6 * sigma)

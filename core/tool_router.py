@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from core.cep import recommend
+
 
 @dataclass(frozen=True)
 class ToolDecision:
@@ -51,7 +53,19 @@ def select_tools(phase: str, payload: dict) -> list[ToolDecision]:
 
     elif phase == "CONTROL":
         if payload.get("control_chart_claimed"):
-            decisions.append(ToolDecision("control_chart", "O projeto pretende usar CEP para acompanhar estabilidade."))
+            context = payload.get("cep_context")
+            reason = "Confirme o tipo de dado, a amostragem e a ordem temporal."
+            if isinstance(context, dict):
+                try:
+                    choice = recommend(context.get("kind"), subgroup=context.get("subgroup"),
+                                       constant=context.get("constant"), counts=context.get("counts", False))
+                except ValueError as exc:
+                    reason = str(exc)
+                else:
+                    reason = f"{choice.chart} — {choice.reason}"
+                    if not choice.available:
+                        reason += " Apenas recomendação, cálculo pendente."
+            decisions.append(ToolDecision("control_chart", reason))
         decisions.append(ToolDecision("control_plan", "A fase Control exige responsável, frequência, reação e sustentação do novo padrão."))
 
     return decisions
