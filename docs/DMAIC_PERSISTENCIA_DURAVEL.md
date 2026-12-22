@@ -30,4 +30,27 @@ Conservar os metadados legados em JSONB e usar datas SQL para datas estruturadas
 4. Em corte autorizado, suspender gravações locais durante a exportação final e validar o manifesto antes de redirecionar a aplicação. Manter o backup SQLite sob controle de acesso. Em reversão, congelar novas gravações e exportar os eventos PostgreSQL criados após o corte para conciliação antes de restaurar a operação.
 5. Definir com o responsável de dados o prazo de retenção, a frequência de backup e os objetivos de perda de dados e tempo de recuperação. Registrar o exercício de restauração com tempos medidos.
 
-Esta entrega documenta o desenho e os critérios de aceite. A implementação do adaptador, o teste de restauração em PostgreSQL e a adoção em produção dependem da próxima homologação.
+## Prova de conceito isolada de 22/12/2026
+
+O [adaptador Checkpoints](../core/checkpoint_store.py) implementa a gravação do Coordenador com SQLite e PostgreSQL. A tela continua usando o banco original. A prova de conceito usa tabelas próprias de revisões imutáveis e eventos ordenados, com gravação em uma transação, chave de versão para rejeitar sessão desatualizada e índice parcial de encerramento único por projeto. O modelo relacional completo acima continua como proposta.
+
+A migração é por projeto e aceita o esquema SQLite da versão integrada. A origem abre em modo somente leitura. Um snapshot consistente guarda fase, dados das fases, conclusões, evidências com metadados e datas, além do histórico original com IDs, horários e detalhes. A comparação integral ocorre antes do commit. Repetir o mesmo lote não duplica eventos nem substitui revisões posteriores. Um lote diferente para a mesma origem falha. Abra uma sessão por projeto e por editor. Após migrar, use `restore(project)` na mesma sessão que fará a próxima gravação.
+
+Os [testes de contrato](../tests/test_checkpoint_store.py) exercitam os dois bancos com as mesmas asserções. Os dois primeiros cenários usam projetos sintéticos distintos com o mesmo código de evidência. O terceiro executa TC008, migra e abre o destino em outra conexão. Resultado nos dois bancos, confirmado pelo [job de homologação](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/51087057716/job/157746937870) com 181 testes aprovados e nenhum teste pulado.
+
+| Ensaio | Resultado |
+|---|---|
+| Origem TC008 e destino | 7 evidências, 31 eventos, 1 encerramento. Estado, evidências e histórico equivalentes |
+| Repetição e retomada | Reimportação idempotente, snapshot v1 preservado depois da revisão v2. Nova sessão recupera o projeto |
+| Isolamento lógico | Atualização em A não alterou B. Projeto ausente recusado |
+| Conflito e falha transacional | Escrita obsoleta rejeitada. Segunda tentativa de encerramento falhou após inserir a revisão e a transação reverteu a mudança de estado e evidências |
+
+Reprodução em Linux x86-64 com Python 3.11 ou 3.12, em ambiente de desenvolvimento que aceite sockets Unix. O teste cria seu próprio PostgreSQL descartável via pgserver. Não usa DSN corporativo.
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q tests/test_checkpoint_store.py -k sqlite
+TEST_LOCAL_PG=1 python -m pytest -q tests/test_checkpoint_store.py -k postgresql
+```
+
+O CI ativa a segunda matriz automaticamente. Fora do CI os testes PostgreSQL são opcionais para preservar o teste local sem servidor. O ensaio demonstra persistência entre conexões, não restauração operacional de backup após desastre. Permanecem fora do escopo desta prova a migração de formulários legados, autorização por identidade e RLS, dimensionamento do histórico, retenção, backup restaurado em outra infraestrutura e corte de produção.

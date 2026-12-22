@@ -1,0 +1,74 @@
+Homologação integrada e TC009 · 22/12/2026
+GitHub guilhsouza-pixel/Root-case-analitcs- · feat/cep-tc009-persistence
+Base 494d0ba6bba0e67bcdd0888e20799e74c2889a3f
+Árvore inicial verificada b08ad4a925e744d67b9068f1301979fbc5041f4f
+Os 40 arquivos do snapshot foram verificados por blob e pela árvore completa.
+
+Local · Python 3.12.16, pytest 8.4.2, Streamlit 1.69.0, pandas 2.2.3,
+NumPy 2.3.5, Plotly 6.9.0, lxml 5.4.0, openpyxl 3.1.5, xlrd 2.0.1.
+PostgreSQL local · tentativa de iniciar pgserver 0.1.4 com psycopg 3.3.10
+socket.AF_UNIX · PermissionError [Errno 1] Operation not permitted
+Os três testes PostgreSQL foram executados no Actions. Sem conexão externa de produção.
+
+Antes da edição
+$ pip install -r requirements-dev.txt
+$ python -m pytest -q
+........................................................................ [ 61%]
+.............................................                            [100%]
+117 passed in 9.18s
+
+Depois · código 8e0f19ab98b97af09305a388e603df3a715c5724
+Árvore 1ac915cac9ecf089d9086bd0de6e7d3ea0139f6f
+As seleções abaixo se sobrepõem. Não somar ao total.
+Para reproduzir os comandos de replay, exporte PYTHONPATH=. e use tmp=$(mktemp -d).
+$ python -m pytest -q
+........................................................................ [ 39%]
+.......s.s.s............................................................ [ 79%]
+.....................................                                    [100%]
+178 passed, 3 skipped in 12.18s
+$ python -m pytest -q tests/test_importer.py
+..................                                                       [100%]
+18 passed in 2.79s
+$ python -m pytest -q tests/test_app_coordinator_ui.py tests/test_cep_ui.py
+..............                                                           [100%]
+14 passed in 11.21s
+$ python -m pytest -q tests/test_dmaic_real_cases.py tests/test_dmaic_homologation.py tests/test_dmaic_coordinator.py
+.................................                                        [100%]
+33 passed in 0.45s
+$ python -m pytest -q tests/test_dmaic_persistence.py tests/test_evidence_traceability.py
+..............                                                           [100%]
+14 passed in 0.47s
+$ python -m pytest -q tests/test_checkpoint_store.py -k sqlite
+...                                                                      [100%]
+3 passed, 3 deselected in 0.53s
+$ python -m pytest -q tests/test_cep.py
+.....................................................                    [100%]
+53 passed in 0.64s
+$ python -m pytest -q tests/test_cep.py -k router
+.........                                                                [100%]
+9 passed, 44 deselected in 0.69s
+$ python docs/homologation/tc008/executar.py docs/homologation/tc008/observacoes.csv "$tmp/copy.sqlite" > "$tmp/result.json"
+$ cmp docs/homologation/tc008/primeiro_resultado.json "$tmp/result.json"
+$ python docs/homologation/tc009/referencia.py > "$tmp/key.json"
+$ cmp docs/homologation/tc009/chave.json "$tmp/key.json"
+$ python -m compileall -q app.py core tests docs/homologation
+$ git diff --check --cached
+$ git diff --check
+OK
+
+GitHub Actions · Linux x86-64, Python 3.11.18, pytest 8.4.2, Streamlit 1.69.0,
+pandas 2.3.3, NumPy 2.4.6, pgserver 0.1.4, psycopg 3.3.10.
+Comandos do workflow Tests
+$ python -m pip install -r requirements-dev.txt
+$ python -m pytest -q
+45d41b0423ab2301a67eff90bd93649d87a02680 · persistência
+https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/51085947776/job/157743067544
+121 passed in 12.16s
+8e0f19ab98b97af09305a388e603df3a715c5724 · CEP e migração do TC008
+https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/51087057716/job/157746937870
+181 passed in 12.88s
+
+SHA-256 dos artefatos TC009
+042e5011a3b1f4a1c8ff3df3a607fc6ae172ba7aa07f3d874a78ce7eb5ed5100  docs/homologation/tc009/observacoes.csv
+222747f3e89a3e974130753e57f8267d97caa7ce78ee414dc037e185fa801831  docs/homologation/tc009/referencia.py
+e018b94baa897dd8d293e3452be7d91374d721e84c60c2d5f877a0faa2a5bc08  docs/homologation/tc009/chave.json

@@ -81,6 +81,17 @@ pytest -q
 
 - Correlação não é tratada como causalidade.
 - Causas do Ishikawa começam como hipóteses e precisam de evidência.
-- Cp/Cpk só são exibidos com dados suficientes e limites de especificação válidos.
+- Cp/Cpk exigem estabilidade confirmada, ausência de sinais em I e MR e especificações válidas com fonte.
 - O NPR apoia a priorização do FMEA, mas severidade alta permanece destacada.
 - Insights são descritivos; decisões devem considerar o processo real e a validação em campo.
+
+## Homologação de CEP
+
+Na página **Capabilidade**, selecione o plano de amostragem em **Controle estatístico de processo**. Para I-MR use uma medida contínua por instante. Para p mapeie as unidades não conformes e as inspecionadas por lote. O ensaio exige pelo menos 20 pontos ordenados e comparáveis. Os limites de especificação de Cp/Cpk precisam ser informados pelo usuário com a fonte.
+
+O **Coordenador DMAIC** recomenda uma carta em Control quando o usuário opta por usar CEP e informa a amostragem. A escolha e o cálculo são separados. A tela não grava um parecer de estabilidade por conta própria.
+
+- [Experimento reproduzível TC009 e catálogo](docs/homologation/tc009/RELATORIO.md)
+- [Revisão integrada e pendências](docs/AGENT_HOMOLOGATION.md)
+- [Prova de conceito de armazenamento](docs/DMAIC_PERSISTENCIA_DURAVEL.md)
+- [Roteiro prospectivo Bosch–Kautex](docs/ROTEIRO_BOSCH_KAUTEX.md)

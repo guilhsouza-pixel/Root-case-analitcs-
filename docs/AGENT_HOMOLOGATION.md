@@ -1,5 +1,42 @@
 # Homologação dos Agentes Lean Six Sigma
 
+## Rodada de 22/12/2026 · Persistência e CEP logístico
+
+**Parecer.** Liberar para homologação isolada com massas fictícias. Manter pendente o aceite corporativo e de produção. Nenhum merge ou corte de banco. A base foi conferida pelo conteúdo de todos os arquivos no commit [494d0ba6](https://github.com/guilhsouza-pixel/Root-case-analitcs-/commit/494d0ba6bba0e67bcdd0888e20799e74c2889a3f) da branch integrada. Os [comandos, versões e logs](homologation/execucao-2026-12-22.txt) separam resultados locais e remotos.
+
+| Recorte | Antes | Depois |
+|---|---|---|
+| Suíte | 117 aprovados localmente antes da edição | [181 aprovados no Actions](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/51087057716), incluindo os 117 originais sem editar seus testes. Localmente 178 aprovados e 3 PostgreSQL pulados por restrição de socket |
+| Persistência | SQLite no aplicativo e proposta para PostgreSQL | [Prova isolada](DMAIC_PERSISTENCIA_DURAVEL.md) com 3 cenários em cada banco, incluindo migração completa de TC008. Aplicativo sem troca de banco |
+| CEP | Gráfico de média e três desvios da amostra e recomendação genérica | [TC009 e catálogo](homologation/tc009/RELATORIO.md) com I-MR e p, alertas e tabela de limites por ponto. Outras cinco cartas somente recomendadas |
+| Capacidade | Tela sugeria mínimo e máximo observados como especificações | Campos em branco, fonte obrigatória, estabilidade declarada, triagem de sinais em I e MR, sigma intraprocesso. Mudança de série exige nova confirmação |
+| Controle | Recomendação dependia da declaração de uso | Se o responsável optar por CEP, o roteador leva em conta o plano de amostragem. Plano de controle continua independente |
+| Interface | Página Capabilidade e gráfico exploratório existentes | Mesma navegação. AppTest cobre o fluxo das cartas e o formulário do Coordenador. Avaliação manual em dispositivo e leitor de tela pendente |
+
+### Parecer dos três PRs
+
+Todos estavam abertos em rascunho com destino a `main` em `ff25eba56e24b5c870775105be6c99bda32e94ad`. A nova branch é `feat/cep-tc009-persistence`.
+
+| Referência | Verificação e decisão |
+|---|---|
+| [#4](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/4) · `ceed9c44` | O único hunk troca a lista fixa de ferramentas de Analyze por nove campos contextuais. A versão integrada já cobre os nove e exige justificativa em “Ferramentas utilizadas e justificativa”. Preserva registros de rótulos anteriores. Sobreposição funcional, sem reaplicar o patch |
+| [#5](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/5) · `d20ea7e0` | Ancestral da integração, 39 commits à frente na integrada e zero exclusivos no PR. 18 testes do importador passaram. Manter correção posterior do SpreadsheetML |
+| [#6](https://github.com/guilhsouza-pixel/Root-case-analitcs-/pull/6) · `90be407b` | Ancestral da integração, 10 commits à frente na integrada e zero exclusivos no PR. Coordenador, regras de evidência, persistência e interface passaram na regressão. Nenhum PR foi fechado ou alterado |
+
+### Evidências dos ensaios
+
+- **Importador.** XLS binário BIFF8, XLSX, XLSX renomeado, CSV, HTML com extensão XLS e SpreadsheetML 2003 aprovados no recorte sintético. Inclui abas, índices esparsos, tipos, codificações, erros e mapeamento. O AppTest de SpreadsheetML confirma a soma 32 na massa de teste. Não foi identificada amostra real explicitamente destinada a este ensaio.
+- **TC001–004.** Megatech, Bosch, Planmar e Pilkington mantêm os testes de cronologia, premissas e bloqueios de medição. **TC005–007.** Denso bloqueia ausência e divergência do baseline, o sintético percorre as fases e SAGA preserva a distinção entre CAPEX e benefício recorrente. Os testes de bloqueio não encerram os projetos reais.
+- **TC008.** Comparação byte a byte com o [resultado original](homologation/tc008/primeiro_resultado.json) sem diferenças. Na migração, estado, 7 evidências, 31 eventos e único encerramento preservados em ambos os destinos.
+- **TC009.** Os sinais previstos em I e p no ponto 17 e em MR nos pontos 17 e 18 coincidiram. Os testes incluem uma série com alerta exclusivo de MR, falhas de denominador e troca de dados. A ausência de sinal não valida estabilidade por si só.
+
+### Entrega e pendências
+
+1. [45d41b04](https://github.com/guilhsouza-pixel/Root-case-analitcs-/commit/45d41b0423ab2301a67eff90bd93649d87a02680) introduziu o armazenamento isolado e [passou em 121 testes](https://github.com/guilhsouza-pixel/Root-case-analitcs-/actions/runs/51085947776). [8e0f19ab](https://github.com/guilhsouza-pixel/Root-case-analitcs-/commit/8e0f19ab98b97af09305a388e603df3a715c5724) acrescentou o agente, a interface e a migração de TC008.
+2. Antes de uso real, validar uma exportação corporativa autorizada com totais de controle, confirmar perfis de acesso e ensaiar restauração de backup. Os testes exercitam o isolamento por chave de projeto. Não demonstram autorização entre usuários.
+3. Usar o [roteiro prospectivo Bosch–Kautex](ROTEIRO_BOSCH_KAUTEX.md) somente após confirmar a fase e as fontes. Nenhum dado real foi importado ou resultado financeiro atribuído.
+4. Manter X̄-R, X̄-S, np, c, u e regras extras em planejamento até testes independentes. Para reverter a avaliação basta usar a branch de referência. A prova de conceito usa bases descartáveis e não migra o banco do aplicativo automaticamente.
+
 ## Rodada integrada de 14/12/2026
 
 **Parecer técnico: apto para homologação integrada em ambiente de teste.** A branch `feat/dmaic-integrated-homologation` reúne o Coordenador DMAIC e o importador, com 117 testes locais aprovados. Foram preservados os 88 testes originais. O aceite de uso corporativo requer um arquivo real autorizado ou anonimizado que mantenha a estrutura do exportador, a continuidade de um percurso real completo com evidências primárias e a homologação de armazenamento durável antes de produção.
